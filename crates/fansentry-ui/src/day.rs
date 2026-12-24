@@ -1,7 +1,8 @@
 //! Last 24 hours, kept minute by minute.
 
-use crate::{ago, chart_y, temperature};
-use fansentry_core::Reading;
+use crate::chart::chart_y;
+use crate::text::ago;
+use fansentry_core::{temperature, Reading};
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::time::{Duration, Instant};

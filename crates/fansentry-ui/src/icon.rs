@@ -43,20 +43,20 @@ pub fn load_icon(ico: &[u8], metric: SYSTEM_METRICS_INDEX) -> Result<HICON> {
 /// Smallest image that covers the requested size; if none does, the largest.
 fn image_from_ico(ico: &[u8], target: u32) -> Option<&[u8]> {
     let count = u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?) as usize;
-    let mut itens = Vec::new();
+    let mut items = Vec::new();
     for i in 0..count {
         let e = ico.get(6 + i * 16..22 + i * 16)?;
         let number =
             |p: usize| Some(u32::from_le_bytes(e.get(p..p + 4)?.try_into().ok()?) as usize);
         let side = if e[0] == 0 { 256 } else { u32::from(e[0]) };
         let (size, began) = (number(8)?, number(12)?);
-        itens.push((side, ico.get(began..began.checked_add(size)?)?));
+        items.push((side, ico.get(began..began.checked_add(size)?)?));
     }
-    itens.sort_by_key(|(side, _)| *side);
-    itens
+    items.sort_by_key(|(side, _)| *side);
+    items
         .iter()
         .find(|(side, _)| *side >= target)
-        .or(itens.last())
+        .or(items.last())
         .map(|(_, data)| *data)
 }
 

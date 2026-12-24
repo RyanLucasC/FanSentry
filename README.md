@@ -20,6 +20,8 @@
 
 ## What it does
 
+> The download is version 0.3.0. This page also describes version 0.4.0, which is in the source code and not released yet: keyboard lights, games, PC usage, the compact window and the 24-hour summary.
+
 - Shows the temperature and fan speed of the CPU and the graphics card.
 - Stays in the Windows tray. The window only opens when you click the icon.
 - Tells you when something needs attention, and stays quiet the rest of the time.

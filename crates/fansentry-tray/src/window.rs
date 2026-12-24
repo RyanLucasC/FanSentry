@@ -3,7 +3,7 @@
 use crate::{extras::Extras, number::number_icon, text};
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
 use fansentry_core::{tr, trf, HeatWarning, History, Language, State, Unit};
-use fansentry_ui::icon::load_icon;
+use fansentry_ui::{icon::load_icon, uses_light_theme};
 use fansentry_wmi::{load_heat_limit, load_language, load_tray_number, load_unit};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -12,9 +12,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::{w, Result, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
@@ -33,8 +32,8 @@ const TIMER_CLOSE: usize = 3;
 const MSG_ICON: u32 = WM_APP + 1;
 pub const MSG_SNAPSHOT: u32 = WM_APP + 2;
 const MSG_COMPACT: u32 = WM_APP + 3;
+const CMD_OPEN: usize = 1;
 const CMD_EXIT: usize = 2;
-const CMD_OPEN: usize = 3;
 const UNLOCKED: usize = 8; // WTS_SESSION_UNLOCK
 
 const ICON_NORMAL: &[u8] = include_bytes!("../../../docs/brand/tray-normal.ico");
@@ -280,7 +279,10 @@ impl Tray {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = MSG_ICON;
 
-        let (cpu_c, light) = (r.reading.cpu_c, light_taskbar());
+        let (cpu_c, light) = (
+            r.reading.cpu_c,
+            uses_light_theme(w!("SystemUsesLightTheme")),
+        );
         let hot = self
             .heat
             .borrow_mut()
@@ -354,32 +356,33 @@ impl Tray {
         // SAFETY: the menu is created, used and destroyed here; the strings live during the calls.
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            if self.simulated {
+            // Lines without a command only inform.
+            let add = |command: usize, text: &str| {
+                let flags = if command == 0 {
+                    MF_STRING | MF_DISABLED
+                } else {
+                    MF_STRING
+                };
+                // `&` becomes an underline in menus; doubled, it shows normally.
                 let _ = AppendMenuW(
                     menu,
-                    MF_STRING | MF_DISABLED,
-                    0,
-                    &HSTRING::from(tr("Simulation", "Simulação", "Simulación")),
+                    flags,
+                    command,
+                    &HSTRING::from(text.replace('&', "&&")),
                 );
+            };
+            if self.simulated {
+                add(0, tr("Simulation", "Simulação", "Simulación"));
             }
             for line in text::menu_lines(&self.snapshot()) {
-                // `&` becomes an underline in menus; doubled, it shows normally.
-                let t = HSTRING::from(line.replace('&', "&&"));
-                let _ = AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, &t);
+                add(0, &line);
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
+            add(
                 CMD_OPEN,
-                &HSTRING::from(tr("Open FanSentry", "Abrir FanSentry", "Abrir FanSentry")),
+                tr("Open FanSentry", "Abrir FanSentry", "Abrir FanSentry"),
             );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                CMD_EXIT,
-                &HSTRING::from(tr("Exit", "Sair", "Salir")),
-            );
+            add(CMD_EXIT, tr("Exit", "Sair", "Salir"));
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             // Without bringing the window to the front, the menu does not close on an outside click.
@@ -534,24 +537,6 @@ pub fn open_history() {
         let explorer = PathBuf::from(String::from_utf16_lossy(root)).join("explorer.exe");
         let _ = Command::new(explorer).arg(folder).spawn();
     }
-}
-
-/// True when the taskbar uses the light theme.
-fn light_taskbar() -> bool {
-    let (mut value, mut bytes) = (0u32, 4u32);
-    // SAFETY: `bytes` states the real size of `value`.
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("SystemUsesLightTheme"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut value).cast()),
-            Some(&mut bytes),
-        )
-    };
-    r == ERROR_SUCCESS && value == 1
 }
 
 #[cfg(test)]
