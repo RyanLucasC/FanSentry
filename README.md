@@ -103,7 +103,7 @@ The installer copies the program to `C:\Program Files\FanSentry`, creates a Star
 To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com):
 
 ```powershell
-gh attestation verify FanSentry-0.4.0-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.4.1-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 To uninstall:

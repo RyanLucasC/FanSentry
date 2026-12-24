@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/fansentry-core", "crates/fansentry-sim", "crates/fansentry-wmi", "crates/fansentry-cli", "crates/fansentry-tray", "crates/fansentry-ui", "crates/fansentry-lights", "crates/fansentry-games"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/RyanLucasC/FanSentry"
