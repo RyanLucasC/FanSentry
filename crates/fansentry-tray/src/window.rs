@@ -1,10 +1,10 @@
 //! Talks to the Windows tray through a window that is never shown.
 
-use crate::text;
+use crate::{number::number_icon, text};
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
-use fansentry_core::{tr, trf, History, Language, State};
+use fansentry_core::{tr, trf, HeatWarning, History, Language, State, Unit};
 use fansentry_ui::icon::load_icon;
-use fansentry_wmi::{load_language, load_unit};
+use fansentry_wmi::{load_heat_limit, load_language, load_tray_number, load_unit};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -40,6 +40,14 @@ const ICON_NORMAL: &[u8] = include_bytes!("../../../docs/brand/tray-normal.ico")
 const ICON_LIGHT: &[u8] = include_bytes!("../../../docs/brand/tray-normal-light.ico");
 const ICON_ALERT: &[u8] = include_bytes!("../../../docs/brand/tray-alert.ico");
 
+/// What the icon shows, so it is only swapped when this changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Alert,
+    Logo { light: bool },
+    Number { value: u16, light: bool, hot: bool },
+}
+
 struct Tray {
     window: HWND,
     /// Made-up data: every text must say so.
@@ -59,8 +67,9 @@ struct Tray {
     /// Message Explorer sends when it restarts and loses the icons.
     explorer_restarted: u32,
     icon: Cell<HICON>,
-    /// Alert and theme of the current icon, so it is only swapped when they change.
-    look: Cell<Option<(bool, bool)>>,
+    look: Cell<Option<Look>>,
+    heat: RefCell<HeatWarning>,
+    began: Instant,
     tooltip: RefCell<String>,
     notified: Cell<State>,
 }
@@ -121,6 +130,8 @@ pub fn run(
             explorer_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
             icon: Cell::default(),
             look: Cell::default(),
+            heat: RefCell::default(),
+            began: Instant::now(),
             tooltip: RefCell::default(),
             notified: Cell::new(State::Normal),
         });
@@ -248,15 +259,30 @@ impl Tray {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = MSG_ICON;
 
-        let look = (r.state == State::Stuck, light_taskbar());
+        let (cpu_c, light) = (r.reading.cpu_c, light_taskbar());
+        let hot = self
+            .heat
+            .borrow_mut()
+            .observe(self.began.elapsed(), cpu_c, load_heat_limit());
+        let look = match cpu_c {
+            _ if r.state == State::Stuck => Look::Alert,
+            // Too hot: the number shows up in gold, and that is all. Nothing covers the screen.
+            Some(c) if hot || load_tray_number() => Look::Number {
+                value: Unit::current().convert(c),
+                light,
+                hot,
+            },
+            _ => Look::Logo { light },
+        };
         let swap = self.look.get() != Some(look);
         if swap {
-            let file = match look {
-                (true, _) => ICON_ALERT,
-                (_, true) => ICON_LIGHT,
-                _ => ICON_NORMAL,
+            let new = match look {
+                Look::Alert => load_icon(ICON_ALERT, SM_CXSMICON),
+                Look::Logo { light: true } => load_icon(ICON_LIGHT, SM_CXSMICON),
+                Look::Logo { light: false } => load_icon(ICON_NORMAL, SM_CXSMICON),
+                Look::Number { value, light, hot } => number_icon(value, light, hot),
             };
-            if let Ok(new) = load_icon(file, SM_CXSMICON) {
+            if let Ok(new) = new {
                 let old = self.icon.replace(new);
                 self.look.set(Some(look));
                 d.hIcon = new;

@@ -25,7 +25,10 @@
 - Tells you when something needs attention, and stays quiet the rest of the time.
 - Keeps a size-limited CSV history that opens in Excel.
 - Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and you can change it in Settings.
-- Shows temperatures in °C or °F.
+- Sums up the last 24 hours: highest and average temperature, and time spent in each range.
+- Has a compact window that stays on top, for games in a window or borderless.
+- Can show the temperature in the tray icon and turn it gold when the CPU is too hot, with no notification to interrupt a game.
+- Shows temperatures in °C or °F, in light or dark colors.
 
 FanSentry is **read-only**. It does not change fan speed, thermal profile or G-Mode. It uses no network, collects no data and installs no driver.
 

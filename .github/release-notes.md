@@ -1,6 +1,6 @@
 Temperature and fan monitor for Dell G and Alienware laptops. Read-only: it does not control the fans. In English, Brazilian Portuguese and Spanish.
 
-**New:** Settings can open FanSentry with Windows (off by default), and About has a button to see new versions.
+**New:** animated opening, summary of the last 24 hours, longer charts, a compact window that stays on top, light and dark colors, and the temperature in the tray icon. FanSentry can also open with Windows and show in gold, without notifications, when the CPU passes the temperature you choose (both off by default).
 
 **Install:** download the `.zip`, extract everything, open PowerShell in the extracted folder and run:
 

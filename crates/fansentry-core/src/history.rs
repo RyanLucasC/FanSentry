@@ -1,13 +1,14 @@
 use crate::{tr, Reading, State};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HEADER: &str = "time;cpu_c;gpu_c;cpu_rpm;gpu_rpm;profile;g_mode;state\n";
 /// Past this size, the file becomes `.previous.csv` and a new one starts.
-const MAX_SIZE: u64 = 2 * 1024 * 1024;
+/// A day takes about 2.4 MB, so the two files together always hold the last 24 hours.
+const MAX_SIZE: u64 = 3 * 1024 * 1024;
 
 /// History as semicolon-separated CSV. Always in English, whatever the interface language.
 pub struct History {
@@ -67,19 +68,58 @@ pub fn recent(path: &Path, now: &str, limit: Duration) -> Vec<(Duration, Reading
         return Vec::new();
     };
     text.lines()
-        .filter_map(|l| {
-            let c: Vec<&str> = l.split(';').collect();
-            let age = Duration::from_secs(now.checked_sub(seconds(c.first()?)?)?);
-            let reading = Reading {
-                cpu_c: c.get(1)?.parse().ok(),
-                gpu_c: c.get(2)?.parse().ok(),
-                cpu_rpm: c.get(3)?.parse().ok(),
-                gpu_rpm: c.get(4)?.parse().ok(),
-                ..Reading::default()
-            };
-            (age <= limit).then_some((age, reading))
-        })
+        .filter_map(|l| row(l, now))
+        .filter(|(age, _)| *age <= limit)
         .collect()
+}
+
+/// Calls `visit` for every reading recorded at most `limit` ago, oldest first, including those
+/// already moved to the previous file. One row at a time, so that a whole day costs no memory.
+pub fn each_since(
+    path: &Path,
+    now: &str,
+    limit: Duration,
+    mut visit: impl FnMut(Duration, Reading),
+) {
+    let Some(now) = seconds(now) else {
+        return;
+    };
+    for file in [path.with_extension("previous.csv"), path.to_path_buf()] {
+        let Ok(mut file) = File::open(file) else {
+            continue;
+        };
+        let size = file.metadata().map_or(0, |m| m.len());
+        if file
+            .seek(SeekFrom::Start(size.saturating_sub(MAX_SIZE)))
+            .is_err()
+        {
+            continue;
+        }
+        let mut rows = BufReader::new(file.take(MAX_SIZE));
+        let mut bytes = Vec::new();
+        while rows.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+            if let Some((age, reading)) = row(&String::from_utf8_lossy(&bytes), now) {
+                if age <= limit {
+                    visit(age, reading);
+                }
+            }
+            bytes.clear();
+        }
+    }
+}
+
+/// Age and values of a row. Damaged ones and those from the future return nothing.
+fn row(line: &str, now: u64) -> Option<(Duration, Reading)> {
+    let c: Vec<&str> = line.split(';').collect();
+    let age = Duration::from_secs(now.checked_sub(seconds(c.first()?)?)?);
+    let reading = Reading {
+        cpu_c: c.get(1)?.parse().ok(),
+        gpu_c: c.get(2)?.parse().ok(),
+        cpu_rpm: c.get(3)?.parse().ok(),
+        gpu_rpm: c.get(4)?.parse().ok(),
+        ..Reading::default()
+    };
+    Some((age, reading))
 }
 
 /// Only the end of the file: ten minutes take about 25 KB, and a huge file must not fill the memory.
@@ -223,6 +263,39 @@ mod tests {
         assert_eq!(r, [(Duration::from_secs(6), l)]);
         let d = |a, b| seconds(b).unwrap() - seconds(a).unwrap();
         assert_eq!(d("2028-02-28 00:00:00", "2028-03-01 00:00:00"), 2 * 86_400);
+    }
+
+    #[test]
+    fn a_day_includes_the_previous_file() {
+        let folder = std::env::temp_dir().join(format!("fansentry-d-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("history.csv");
+        let at = |time: &str, c| {
+            let l = Reading {
+                cpu_c: Some(c),
+                ..Reading::default()
+            };
+            line(time, &l, State::Normal)
+        };
+        let old = [
+            HEADER,
+            &at("2026-12-23 07:00:00", 50),
+            &at("2026-12-23 09:00:00", 60),
+        ]
+        .concat();
+        fs::write(path.with_extension("previous.csv"), old).unwrap();
+        let mut new = [HEADER, &at("2026-12-24 07:00:00", 70), "damaged;;\n"]
+            .concat()
+            .into_bytes();
+        new.extend([0xFF, b'\n']);
+        fs::write(&path, new).unwrap();
+        let mut seen = Vec::new();
+        let day = Duration::from_secs(86_400);
+        each_since(&path, "2026-12-24 08:00:00", day, |age, r| {
+            seen.push((age.as_secs(), r.cpu_c.unwrap()));
+        });
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(seen, [(82_800, 60), (3_600, 70)]);
     }
 
     #[test]
