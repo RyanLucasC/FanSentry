@@ -1,0 +1,321 @@
+//! Keyboard light and per-game profiles, on a thread of their own: a change of light takes
+//! seconds and must never hold the readings or the stuck fan alert.
+
+use fansentry_core::monitor::Snapshot;
+use fansentry_games::{
+    enter_power, foreground_program, is_running, leave_power, load_rules, Change, GameRule, Watcher,
+};
+use fansentry_lights::{LightError, Lights, Scene, SimulatedKeyboard};
+use fansentry_ui::LightStatus;
+use fansentry_wmi::{load_light, load_light_control, save_light_status};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const TICK: Duration = Duration::from_millis(500);
+/// The game in front is checked once in this many ticks.
+const GAME_TICKS: u32 = 4;
+/// A gap this long between two ticks means the laptop slept, and may have lost the colors.
+const SLEPT: Duration = Duration::from_secs(20);
+/// After a failure, waits before trying again. After the last one, only a new choice tries again.
+const RETRY: Duration = Duration::from_secs(30);
+const ATTEMPTS: u32 = 3;
+
+pub struct Extras {
+    stop: Sender<()>,
+    thread: JoinHandle<()>,
+    simulated: bool,
+}
+
+impl Extras {
+    /// `on_compact` says when a game wants the compact window, and when it no longer does.
+    pub fn start(
+        snapshot: Arc<Mutex<Snapshot>>,
+        simulated: bool,
+        on_compact: impl Fn(bool) + Send + 'static,
+    ) -> Extras {
+        let (stop, stopped) = channel();
+        let thread = thread::spawn(move || {
+            let mut games = Games::new(simulated);
+            let mut keyboard = Keyboard::new(if simulated {
+                || Ok(Lights::with(Box::new(SimulatedKeyboard::new())))
+            } else {
+                Lights::connect
+            });
+            let mut status = None;
+            let (began, mut last, mut tick) = (Instant::now(), Instant::now(), 0u32);
+            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
+                let now = Instant::now();
+                if now - last > SLEPT {
+                    keyboard.forget();
+                }
+                last = now;
+                if tick % GAME_TICKS == 0 {
+                    if let Some(open) = games.check(began.elapsed()) {
+                        on_compact(open);
+                    }
+                }
+                tick = tick.wrapping_add(1);
+
+                let wanted = load_light_control().then(|| {
+                    games
+                        .scene()
+                        .or_else(|| Scene::from_text(&load_light()?))
+                        .unwrap_or_default()
+                });
+                let cpu_c = snapshot
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .reading
+                    .cpu_c;
+                let new = keyboard.show(wanted, cpu_c, now);
+                if status != Some(new) && !simulated {
+                    save_light_status(new.name());
+                    status = Some(new);
+                }
+            }
+            games.end();
+        });
+        Extras {
+            stop,
+            thread,
+            simulated,
+        }
+    }
+
+    /// Puts back what a game changed. Does not wait for a keyboard that stopped replying.
+    pub fn finish(self) {
+        let _ = self.stop.send(());
+        let limit = Instant::now() + Duration::from_secs(3);
+        while !self.thread.is_finished() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(20));
+        }
+        if !self.thread.is_finished() && !self.simulated {
+            leave_power();
+        }
+    }
+}
+
+struct Games {
+    watcher: Watcher,
+    /// Made-up data must not change Windows.
+    simulated: bool,
+    /// A power mode is still to be put back, from now or from a run that ended badly.
+    pending: bool,
+}
+
+impl Games {
+    fn new(simulated: bool) -> Games {
+        Games {
+            watcher: Watcher::default(),
+            simulated,
+            pending: !simulated,
+        }
+    }
+
+    /// Returns whether the compact window should open or close, when that changes.
+    fn check(&mut self, now: Duration) -> Option<bool> {
+        let rules = load_rules();
+        let playing = self.watcher.current().map(|g| g.program.clone());
+        let mut compact = None;
+        if !rules.0.is_empty() || playing.is_some() {
+            let front = foreground_program();
+            let running = playing.is_some_and(|g| is_running(&g));
+            while let Some(change) = self.watcher.observe(now, front.as_deref(), running, &rules) {
+                match change {
+                    Change::Entered(game) => {
+                        compact = Some(game.compact);
+                        if let (Some(mode), false) = (game.power, self.simulated) {
+                            self.pending = true;
+                            enter_power(mode);
+                        }
+                    }
+                    Change::Left => {
+                        compact = Some(false);
+                        self.end();
+                    }
+                }
+            }
+        }
+        if self.pending && self.watcher.current().is_none() {
+            self.end();
+        }
+        compact
+    }
+
+    /// Light saved for the game being played.
+    fn scene(&self) -> Option<Scene> {
+        let game: &GameRule = self.watcher.current()?;
+        Scene::from_text(game.scene.as_deref()?)
+    }
+
+    fn end(&mut self) {
+        if self.pending {
+            self.pending = !leave_power();
+        }
+    }
+}
+
+struct Keyboard {
+    connect: fn() -> Result<Lights, LightError>,
+    lights: Option<Lights>,
+    wanted: Option<Scene>,
+    failures: u32,
+    failed_at: Option<Instant>,
+    status: LightStatus,
+}
+
+impl Keyboard {
+    fn new(connect: fn() -> Result<Lights, LightError>) -> Keyboard {
+        Keyboard {
+            connect,
+            lights: None,
+            wanted: None,
+            failures: 0,
+            failed_at: None,
+            status: LightStatus::Unknown,
+        }
+    }
+
+    fn forget(&mut self) {
+        if let Some(lights) = &mut self.lights {
+            lights.forget();
+        }
+    }
+
+    /// With `None`, lets go of the keyboard and sends nothing.
+    fn show(&mut self, wanted: Option<Scene>, cpu_c: Option<u8>, now: Instant) -> LightStatus {
+        if wanted != self.wanted {
+            // Only sends once the choice stops changing: someone may be dragging a color, and too
+            // many commands in a row can hang the controller.
+            let connect = self.connect;
+            let lights = self.lights.take().filter(|_| wanted.is_some());
+            *self = Keyboard {
+                lights,
+                status: if wanted.is_some() {
+                    self.status
+                } else {
+                    LightStatus::Unknown
+                },
+                // A keyboard in trouble gets its rest even if the choice changes meanwhile.
+                failed_at: self.failed_at.filter(|_| wanted.is_some()),
+                wanted,
+                ..Keyboard::new(connect)
+            };
+            return self.status;
+        }
+        let Some(scene) = &self.wanted else {
+            return self.status;
+        };
+        let waiting = self.failed_at.is_some_and(|at| now - at < RETRY);
+        if self.failures >= ATTEMPTS || waiting {
+            return self.status;
+        }
+        let lights = match self.lights.take() {
+            Some(lights) => Ok(lights),
+            None => (self.connect)(),
+        };
+        let result = lights.and_then(|mut lights| {
+            lights.apply(scene, cpu_c)?;
+            self.lights = Some(lights);
+            Ok(())
+        });
+        self.status = match result {
+            Ok(()) => {
+                (self.failures, self.failed_at) = (0, None);
+                LightStatus::Working
+            }
+            Err(e) => {
+                (self.failures, self.failed_at) = (self.failures + 1, Some(now));
+                match e {
+                    LightError::NotFound => LightStatus::NotFound,
+                    _ => LightStatus::Failed,
+                }
+            }
+        };
+        self.status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fansentry_lights::{Color, ZONES};
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static KEYBOARD: RefCell<SimulatedKeyboard> = RefCell::new(SimulatedKeyboard::new());
+        static CONNECTIONS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn connect() -> Result<Lights, LightError> {
+        CONNECTIONS.set(CONNECTIONS.get() + 1);
+        Ok(Lights::with(Box::new(KEYBOARD.with_borrow(Clone::clone))))
+    }
+
+    fn scene(r: u8) -> Option<Scene> {
+        Some(Scene {
+            colors: [Color::new(r, 0, 0); ZONES],
+            ..Scene::default()
+        })
+    }
+
+    #[test]
+    fn sends_nothing_until_the_person_turns_it_on_and_stops_choosing() {
+        let simulated = KEYBOARD.with_borrow(Clone::clone);
+        let (mut keyboard, now) = (Keyboard::new(connect), Instant::now());
+        assert_eq!(keyboard.show(None, Some(50), now), LightStatus::Unknown);
+        for r in 1..20 {
+            keyboard.show(scene(r), Some(50), now);
+        }
+        assert_eq!((CONNECTIONS.get(), simulated.accepted()), (0, 0));
+        assert_eq!(
+            keyboard.show(scene(19), Some(50), now),
+            LightStatus::Working
+        );
+        assert_eq!(simulated.zones(), [Color::new(19, 0, 0); ZONES]);
+        let sent = simulated.accepted();
+        keyboard.show(scene(19), Some(80), now);
+        assert_eq!(simulated.accepted(), sent);
+        keyboard.show(None, None, now);
+        assert!(keyboard.lights.is_none() && simulated.accepted() == sent);
+    }
+
+    #[test]
+    fn a_keyboard_that_fails_is_left_alone() {
+        let simulated = KEYBOARD.with_borrow(Clone::clone);
+        simulated.set_failure(Some(LightError::NoReply));
+        let (mut keyboard, start) = (Keyboard::new(connect), Instant::now());
+        for second in 0..600 {
+            keyboard.show(scene(9), Some(50), start + Duration::from_secs(second));
+        }
+        assert_eq!(
+            (CONNECTIONS.get(), keyboard.status),
+            (ATTEMPTS, LightStatus::Failed)
+        );
+        // Another color starts the count again, but not before the rest.
+        let later = start + Duration::from_secs(600);
+        simulated.set_failure(None);
+        let resting = Keyboard {
+            failed_at: Some(later),
+            ..Keyboard::new(connect)
+        };
+        let mut resting = Keyboard {
+            wanted: scene(9),
+            ..resting
+        };
+        for _ in 0..3 {
+            resting.show(scene(8), Some(50), later);
+        }
+        assert_eq!(CONNECTIONS.get(), ATTEMPTS);
+        resting.show(scene(8), Some(50), later + RETRY);
+        assert_eq!(resting.status, LightStatus::Working);
+        // Turning it off and on again is a new chance.
+        simulated.set_failure(None);
+        for wanted in [None, scene(9), scene(9)] {
+            keyboard.show(wanted, Some(50), start);
+        }
+        assert_eq!(keyboard.status, LightStatus::Working);
+    }
+}

@@ -1,313 +1,14 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
+import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Question, Mark, Degrees } from "parts.slint";
+import { LightsPage } from "lights.slint";
+import { GamesPage, GameRow } from "games.slint";
+export { Lang }
 
 export struct Dot { radius: float, degrees: float, size: float, lit: bool, strength: float }
 
 export struct Range { name: string, share: float, time: string }
 
-export global Lang {
-    in property <int> id;
-    pure public function t(en: string, pt: string, es: string) -> string {
-        id == 1 ? pt : id == 2 ? es : en
-    }
-}
-
-global Theme {
-    in property <bool> dark: true;
-    out property <color> page: dark ? #121314 : #eeefed;
-    out property <color> card: dark ? #1c1d1f : #ffffff;
-    out property <color> raised: dark ? #2a2c2f : #e6e7e4;
-    out property <color> line: dark ? #2c2e31 : #e0e1de;
-    out property <color> control: dark ? #55585d : #8b8e92;
-    out property <color> text: dark ? #f4f4f2 : #121314;
-    out property <color> muted: dark ? #b3b5b8 : #54575b;
-    out property <color> faint: dark ? #96999d : #65686c;
-    out property <color> gold: dark ? #e9b44c : #8a5a00;
-    out property <color> gold-mark: dark ? #e9b44c : #bd8420;
-    out property <color> alert: dark ? #ff5147 : #c1121f;
-    out property <color> alert-page: dark ? #3a1a1a : #ffe4e2;
-    out property <color> dot: dark ? #a4a7ab : #6d7074;
-}
-
-// Every animation follows the Windows option: with it off, changes are immediate.
-global Motion {
-    in property <bool> on;
-    out property <duration> fast: on ? 140ms : 0ms;
-    out property <duration> medium: on ? 260ms : 0ms;
-    out property <duration> slow: on ? 420ms : 0ms;
-}
-
-component Label inherits Text {
-    color: Theme.text;
-    font-size: 14px;
-}
-
-component Card inherits Rectangle {
-    background: Theme.card;
-    border-radius: 20px;
-}
-
-component Button inherits Rectangle {
-    in property <string> text;
-    // Drawing in 14 x 14 instead of the text, which stays for screen readers.
-    in property <string> icon;
-    // How far the drawing leans under the mouse, to where it leads.
-    in property <length> lean;
-    // Off for buttons covered by another page, so Tab does not reach them.
-    in property <bool> reachable: true;
-    callback activated;
-    property <float> press: touch.pressed ? 1 : 0;
-    animate press { duration: Motion.fast; easing: ease-out; }
-    width: icon != "" ? 36px : label.preferred-width + 34px;
-    height: icon != "" ? 36px : 34px;
-    accessible-role: button;
-    accessible-label: text;
-    accessible-action-default => { root.activated(); }
-    Rectangle {
-        width: parent.width - root.press * 6px;
-        height: parent.height - root.press * 4px;
-        border-radius: self.height / 2;
-        border-width: focus-area.has-focus ? 2px : 1px;
-        border-color: focus-area.has-focus || touch.has-hover ? Theme.text : Theme.control;
-        background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
-        animate background, border-color { duration: Motion.fast; }
-    }
-    label := Label { text: root.text; visible: root.icon == ""; }
-    if root.icon != "": Path {
-        x: (parent.width - self.width) / 2 + (touch.has-hover ? root.lean : 0px);
-        width: 14px;
-        height: 14px;
-        viewbox-width: 14; viewbox-height: 14;
-        commands: root.icon;
-        stroke: Theme.text;
-        stroke-width: 2px;
-        animate x { duration: Motion.fast; easing: ease-out; }
-    }
-    focus-area := FocusScope {
-        enabled: root.reachable;
-        key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) {
-                root.activated();
-                return accept;
-            }
-            reject
-        }
-    }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
-}
-
-// A few choices side by side. The highlight slides to the chosen one.
-component Choice inherits Rectangle {
-    in property <[string]> options;
-    in property <int> current;
-    in property <length> cell;
-    in property <length> thickness: 30px;
-    in property <length> size: 14px;
-    in property <bool> reachable: true;
-    callback chosen(int);
-    width: options.length * cell + 6px;
-    height: thickness + 6px;
-    border-radius: self.height / 2;
-    background: Theme.raised;
-    Rectangle {
-        x: 3px + root.current * root.cell;
-        width: root.cell;
-        height: root.thickness;
-        border-radius: root.thickness / 2;
-        background: Theme.text;
-        animate x { duration: Motion.medium; easing: ease-in-out; }
-    }
-    for name[i] in root.options: Rectangle {
-        x: 3px + i * root.cell;
-        width: root.cell;
-        height: root.thickness;
-        border-radius: root.thickness / 2;
-        border-width: focus-area.has-focus ? 2px : 0px;
-        border-color: i == root.current ? Theme.gold-mark : Theme.text;
-        accessible-role: button;
-        accessible-label: name;
-        accessible-checkable: true;
-        accessible-checked: i == root.current;
-        accessible-action-default => { root.chosen(i); }
-        Label {
-            text: name;
-            font-size: root.size;
-            color: i == root.current ? Theme.page : touch.has-hover ? Theme.text : Theme.muted;
-            animate color { duration: Motion.medium; }
-        }
-        focus-area := FocusScope {
-            enabled: root.reachable;
-            key-pressed(e) => {
-                if (e.text == Key.Return || e.text == Key.Space) {
-                    root.chosen(i);
-                    return accept;
-                }
-                reject
-            }
-        }
-        touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
-    }
-}
-
-component Toggle inherits Rectangle {
-    in property <string> label;
-    in property <bool> on;
-    in property <bool> reachable: true;
-    callback toggled;
-    width: 52px;
-    height: 30px;
-    border-radius: 15px;
-    border-width: focus-area.has-focus ? 2px : 0px;
-    border-color: Theme.text;
-    background: on ? Theme.gold-mark : Theme.control;
-    animate background { duration: Motion.medium; }
-    accessible-role: button;
-    accessible-label: label;
-    accessible-checkable: true;
-    accessible-checked: on;
-    accessible-action-default => { root.toggled(); }
-    Rectangle {
-        // It stretches a little while pressed, before crossing over.
-        width: touch.pressed ? 26px : 22px;
-        height: 22px;
-        x: root.on ? parent.width - self.width - 4px : 4px;
-        border-radius: 11px;
-        background: root.on ? #121314 : #ffffff;
-        animate x, width, background { duration: Motion.medium; easing: ease-in-out; }
-    }
-    focus-area := FocusScope {
-        enabled: root.reachable;
-        key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) {
-                root.toggled();
-                return accept;
-            }
-            reject
-        }
-    }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
-}
-
-// A card that starts closed and opens on click.
-component Question inherits Rectangle {
-    in property <string> title;
-    in property <string> answer;
-    in property <bool> reachable: true;
-    property <bool> open;
-    background: touch.has-hover ? Theme.raised : Theme.card;
-    border-radius: 20px;
-    border-width: focus-area.has-focus ? 2px : 0px;
-    border-color: Theme.text;
-    animate background { duration: Motion.fast; }
-    accessible-role: button;
-    accessible-label: title + (open ? " " + answer : "");
-    accessible-expandable: true;
-    accessible-expanded: open;
-    accessible-action-default => { root.open = !root.open; }
-    focus-area := FocusScope {
-        enabled: root.reachable;
-        key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) {
-                root.open = !root.open;
-                return accept;
-            }
-            reject
-        }
-    }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
-    VerticalLayout {
-        padding: 16px;
-        padding-left: 20px;
-        padding-right: 20px;
-        HorizontalLayout {
-            Label { text: root.title; font-weight: 600; horizontal-stretch: 1; }
-            // The plus becomes a minus when its vertical stroke closes.
-            Rectangle {
-                width: 12px;
-                Rectangle { width: 12px; height: 2px; background: Theme.muted; }
-                Rectangle {
-                    width: 2px;
-                    height: root.open ? 0px : 12px;
-                    background: Theme.muted;
-                    animate height { duration: Motion.medium; easing: ease-in-out; }
-                }
-            }
-        }
-        Rectangle {
-            height: root.open ? text.preferred-height + 8px : 0px;
-            clip: true;
-            animate height { duration: Motion.medium; easing: ease-in-out; }
-            text := Label {
-                y: 8px;
-                width: parent.width;
-                text: root.answer;
-                color: Theme.muted;
-                wrap: word-wrap;
-                opacity: root.open ? 1 : 0;
-                animate opacity { duration: Motion.medium; }
-            }
-        }
-    }
-}
-
-component Mark inherits Rectangle {
-    // The two pieces arrive one after the other, like moving air.
-    in property <bool> arrived: true;
-    width: 26px;
-    height: 26px;
-    accessible-role: image;
-    accessible-label: "FanSentry";
-    Path {
-        x: root.arrived ? 0px : -1.1 * root.width;
-        y: root.arrived ? 0px : 0.4 * root.height;
-        width: root.width;
-        height: root.height;
-        opacity: root.arrived ? 1 : 0;
-        viewbox-width: 64; viewbox-height: 64;
-        fill: Theme.text;
-        commands: "M63 7H33C19 7 14.5 15 11.5 26L2 58C12 41 19 23 35 23H48Z";
-        animate x, y { duration: Motion.on ? 620ms : 0ms; easing: ease-out-quint; }
-        animate opacity { duration: Motion.medium; }
-    }
-    Path {
-        x: root.arrived ? 0px : -1.5 * root.width;
-        y: root.arrived ? 0px : 0.55 * root.height;
-        width: root.width;
-        height: root.height;
-        opacity: root.arrived ? 1 : 0;
-        viewbox-width: 64; viewbox-height: 64;
-        fill: Theme.gold-mark;
-        commands: "M54 29H38C27 29 21 38 13 57C23 48 30 44 38 44H41Z";
-        animate x, y { delay: Motion.on ? 140ms : 0ms; duration: Motion.on ? 700ms : 0ms; easing: ease-out-quint; }
-        animate opacity { delay: Motion.on ? 140ms : 0ms; duration: Motion.medium; }
-    }
-}
-
-// Number that runs up to the new value. Without a reading, shows a dash.
-component Degrees inherits HorizontalLayout {
-    in property <int> value;
-    in property <bool> animated;
-    in property <length> size;
-    property <float> displayed: value;
-    animate displayed { duration: root.animated ? 600ms : 0ms; easing: ease-out; }
-    alignment: center;
-    spacing: 4px;
-    Label {
-        text: root.value > 0 ? round(root.displayed) : "–";
-        font-size: root.size;
-        font-weight: 300;
-        color: root.tint;
-        animate color { duration: Motion.slow; }
-    }
-    in property <string> unit;
-    in property <color> tint: Theme.text;
-    if root.value > 0: VerticalLayout {
-        padding-top: root.size * 0.22;
-        alignment: start;
-        Label { text: root.unit; color: Theme.muted; font-size: root.size * 0.36; }
-    }
-}
-
-enum Page { home, summary, settings, about, compact }
+enum Page { home, lights, games, summary, settings, about, compact }
 
 export component MainWindow inherits Window {
     in property <string> window-title: "FanSentry";
@@ -369,17 +70,49 @@ export component MainWindow inherits Window {
     in property <string> fan-top;
     in property <string> measured-time;
     in property <[Range]> ranges;
+    // Keyboard light. It only changes the keyboard once the person turns it on.
+    in property <bool> lights-on;
+    in property <int> lights-effect;
+    in property <float> lights-brightness: 1;
+    in property <[color]> zones;
+    in property <[color]> zones-now;
+    in property <string> lights-note;
+    out property <bool> lights-open: page == Page.lights;
+    out property <bool> games-open: page == Page.games;
+    callback lights-toggled();
+    callback lights-effect-clicked(int);
+    callback lights-brightness-moved(float);
+    // Zone, or -1 for all of them.
+    callback zone-painted(int, color);
+    callback zone-typed(int, string);
+    pure callback color-name(color) -> string;
+    in property <image> wheel;
+    // Games.
+    in property <[GameRow]> games;
+    in property <[string]> open-programs;
+    in property <int> power;
+    callback power-clicked(int);
+    callback programs-wanted();
+    callback game-added(int);
+    callback game-removed(int);
+    callback game-compact-clicked(int);
+    callback game-power-clicked(int, int);
+    callback game-light-clicked(int, int);
+    // Started for a game: small from the first moment.
+    in property <bool> start-compact;
     out property <bool> compact: page == Page.compact;
     callback compact-changed(bool);
     callback compact-dragged(float, float);
     changed compact => { root.compact-changed(root.compact); }
     // The Slint badge has its own palette.
     function match-palette() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
-    init => { root.match-palette(); }
+    init => {
+        root.match-palette();
+    }
     changed dark => { root.match-palette(); }
     property <string> unit-symbol: unit == 1 ? "°F" : "°C";
     property <angle> spin;
-    property <Page> page: Page.home;
+    property <Page> page: start-compact ? Page.compact : Page.home;
     // The alert is on the home page: never leave it covered by another one.
     changed stuck => {
         if (root.stuck) {
@@ -650,10 +383,45 @@ export component MainWindow inherits Window {
             spacing: 10px;
             Button { text: Lang.t("Compact window", "Janela compacta", "Ventana compacta"); reachable: root.page == Page.home; activated => { root.page = Page.compact; } }
             Rectangle { horizontal-stretch: 1; }
+            Button { text: Lang.t("Lights", "Luzes", "Luces"); reachable: root.page == Page.home; activated => { root.page = Page.lights; } }
+            Button { text: Lang.t("Games", "Jogos", "Juegos"); reachable: root.page == Page.home; activated => { root.page = Page.games; } }
             Button { text: Lang.t("Summary", "Resumo", "Resumen"); reachable: root.page == Page.home; activated => { root.page = Page.summary; } }
             Button { text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
             Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.home; activated => { root.page = Page.about; } }
         }
+    }
+
+    LightsPage {
+        active: root.page == Page.lights;
+        on: root.lights-on;
+        effect: root.lights-effect;
+        brightness: root.lights-brightness;
+        zones: root.zones;
+        zones-now: root.zones-now;
+        note: root.lights-note;
+        wheel: root.wheel;
+        back => { root.page = Page.home; }
+        toggled => { root.lights-toggled(); }
+        effect-clicked(i) => { root.lights-effect-clicked(i); }
+        brightness-moved(v) => { root.lights-brightness-moved(v); }
+        painted(z, c) => { root.zone-painted(z, c); }
+        typed(z, t) => { root.zone-typed(z, t); }
+        color-name(c) => { root.color-name(c) }
+    }
+
+    GamesPage {
+        active: root.page == Page.games;
+        games: root.games;
+        programs: root.open-programs;
+        power: root.power;
+        back => { root.page = Page.home; }
+        power-clicked(i) => { root.power-clicked(i); }
+        programs-wanted => { root.programs-wanted(); }
+        added(i) => { root.game-added(i); }
+        removed(i) => { root.game-removed(i); }
+        compact-clicked(i) => { root.game-compact-clicked(i); }
+        game-power-clicked(i, p) => { root.game-power-clicked(i, p); }
+        light-clicked(i, l) => { root.game-light-clicked(i, l); }
     }
 
     Rectangle {

@@ -1,0 +1,131 @@
+import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Sheet } from "parts.slint";
+
+// Power: 0 leaves it alone, then the three modes. Light: 0 leaves it alone, 1 uses the saved one.
+export struct GameRow { name: string, compact: bool, power: int, light: int }
+
+export component GamesPage inherits Sheet {
+    in property <[GameRow]> games;
+    in property <[string]> programs;
+    // -1: Windows did not say.
+    in property <int> power;
+    callback power-clicked(int);
+    callback programs-wanted();
+    callback added(int);
+    callback removed(int);
+    callback compact-clicked(int);
+    callback game-power-clicked(int, int);
+    callback light-clicked(int, int);
+    property <bool> adding;
+    property <[string]> modes: [Lang.t("Efficiency", "Economia", "Ahorro"), Lang.t("Balanced", "Equilibrado", "Equilibrado"), Lang.t("Performance", "Desempenho", "Rendimiento")];
+    property <string> same: Lang.t("Keep", "Não mudar", "No cambiar");
+    title: adding ? Lang.t("Choose an open program", "Escolha um programa aberto", "Elige un programa abierto") : Lang.t("Games", "Jogos", "Juegos");
+    changed active => { root.adding = false; }
+
+    HorizontalLayout {
+        x: parent.width - self.width - 22px;
+        y: 31px;
+        width: self.preferred-width;
+        height: 34px;
+        Button {
+            text: root.adding ? Lang.t("Cancel", "Cancelar", "Cancelar") : Lang.t("Add game", "Adicionar jogo", "Añadir juego");
+            reachable: root.active;
+            activated => {
+                if (!root.adding) { root.programs-wanted(); }
+                root.adding = !root.adding;
+            }
+        }
+    }
+
+    if !root.adding: VerticalLayout {
+        x: 22px;
+        y: 88px;
+        width: parent.width - 44px;
+        height: parent.height - 88px;
+        spacing: 14px;
+        Card {
+            height: 76px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                Label { text: Lang.t("Windows power mode", "Modo de energia do Windows", "Modo de energía de Windows"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                VerticalLayout {
+                    alignment: center;
+                    if root.power >= 0: Choice { options: root.modes; current: root.power; cell: 112px; reachable: root.active; chosen(i) => { root.power-clicked(i); } }
+                    if root.power < 0: Label { text: Lang.t("Only with the Balanced power plan", "Só com o plano de energia Equilibrado", "Solo con el plan de energía Equilibrado"); color: Theme.muted; }
+                }
+            }
+        }
+        if root.games.length == 0: Card {
+            height: 130px;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 6px;
+                alignment: center;
+                Label { text: Lang.t("No game yet", "Nenhum jogo ainda", "Ningún juego todavía"); font-size: 18px; font-weight: 350; horizontal-alignment: center; }
+                Label { text: Lang.t("Open the game, come back here and choose Add game.", "Abra o jogo, volte aqui e escolha Adicionar jogo.", "Abre el juego, vuelve aquí y elige Añadir juego."); color: Theme.muted; horizontal-alignment: center; }
+            }
+        }
+        if root.games.length == 0: Rectangle { vertical-stretch: 1; }
+        if root.games.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: parent.width;
+                spacing: 14px;
+                padding-bottom: 22px;
+                alignment: start;
+                for game[i] in root.games: Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            Label { text: game.name; font-size: 16px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                            Button { text: Lang.t("Remove", "Remover", "Quitar"); reachable: root.active; activated => { root.removed(i); } }
+                        }
+                        if root.power >= 0 || game.power > 0: HorizontalLayout {
+                            Label { text: Lang.t("Power", "Energia", "Energía"); color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            Choice { options: [root.same, root.modes[0], root.modes[1], root.modes[2]]; current: game.power; cell: 100px; thickness: 26px; size: 13px; reachable: root.active; chosen(p) => { root.game-power-clicked(i, p); } }
+                        }
+                        HorizontalLayout {
+                            Label { text: Lang.t("Keyboard light", "Luz do teclado", "Luz del teclado"); color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            // Choosing it again saves the light of this moment.
+                            Choice { options: [root.same, Lang.t("Use the current light", "Usar a luz atual", "Usar la luz actual")]; current: game.light; cell: 200px; thickness: 26px; size: 13px; reachable: root.active; chosen(l) => { root.light-clicked(i, l); } }
+                        }
+                        HorizontalLayout {
+                            Label { text: Lang.t("Open the compact window", "Abrir a janela compacta", "Abrir la ventana compacta"); color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            Toggle { label: Lang.t("Open the compact window", "Abrir a janela compacta", "Abrir la ventana compacta"); on: game.compact; reachable: root.active; toggled => { root.compact-clicked(i); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.adding: Flickable {
+        x: 22px;
+        y: 88px;
+        width: parent.width - 44px;
+        height: parent.height - 88px;
+        content-height: found.preferred-height;
+        found := VerticalLayout {
+            width: parent.width;
+            spacing: 10px;
+            padding-bottom: 22px;
+            alignment: start;
+            if root.programs.length == 0: Label { text: Lang.t("No other program is open.", "Nenhum outro programa está aberto.", "No hay otro programa abierto."); color: Theme.muted; }
+            for name[i] in root.programs: Card {
+                height: 58px;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 12px;
+                    spacing: 16px;
+                    Label { text: name; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Add", "Adicionar", "Añadir"); reachable: root.active; activated => { root.added(i); root.adding = false; } }
+                    }
+                }
+            }
+        }
+    }
+}

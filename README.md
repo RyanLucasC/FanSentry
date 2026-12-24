@@ -28,9 +28,11 @@
 - Sums up the last 24 hours: highest and average temperature, and time spent in each range.
 - Has a compact window that stays on top, for games in a window or borderless.
 - Can show the temperature in the tray icon and turn it gold when the CPU is too hot, with no notification to interrupt a game.
+- Colors the laptop keyboard by zone, with a color wheel, RGB values, brightness and four effects. **Experimental** and off by default: it was only tested in simulation.
+- Switches the keyboard light, the Windows power mode and the compact window when a game you chose opens, and puts them back afterwards.
 - Shows temperatures in °C or °F, in light or dark colors.
 
-FanSentry is **read-only**. It does not change fan speed, thermal profile or G-Mode. It uses no network, collects no data and installs no driver.
+FanSentry **never controls the fans**: it does not change fan speed, thermal profile or G-Mode. It only changes the keyboard light and the Windows power mode, and only if you choose to. It uses no network, collects no data and installs no driver.
 
 ## Before you install
 

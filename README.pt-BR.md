@@ -28,9 +28,11 @@
 - Resume as últimas 24 horas: temperatura máxima, média e tempo em cada faixa.
 - Tem uma janela compacta que fica por cima, para jogos em janela ou sem borda.
 - Pode mostrar a temperatura no ícone da bandeja e deixar o número dourado quando o processador esquenta demais, sem notificação para atrapalhar o jogo.
+- Colore o teclado do notebook por zonas, com roda de cores, valores RGB, brilho e quatro efeitos. **Experimental** e desligado de fábrica: só foi testado em simulação.
+- Troca a luz do teclado, o modo de energia do Windows e a janela compacta quando abre um jogo que você escolheu, e desfaz tudo depois.
 - Mostra a temperatura em °C ou °F, em cores claras ou escuras.
 
-O FanSentry **só lê** o notebook. Ele não muda a rotação, o perfil nem o G-Mode. Não usa internet, não coleta dados e não instala driver.
+O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil nem o G-Mode. Ele só muda a luz do teclado e o modo de energia do Windows, e só se você escolher. Não usa internet, não coleta dados e não instala driver.
 
 ## Antes de instalar
 

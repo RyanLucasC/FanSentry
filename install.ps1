@@ -1,7 +1,7 @@
 ﻿# Installs FanSentry in Program Files, where only administrators can change the files.
 #   .\install.ps1            installs, tests on the real laptop and leaves the tray open
 #   .\install.ps1 -Remove    removes the program (the history stays)
-# It only reads the laptop. It does not touch the fans, AWCC or any service.
+# It does not touch the fans, AWCC or any service.
 param([switch]$Remove)
 $ErrorActionPreference = 'Stop'
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()

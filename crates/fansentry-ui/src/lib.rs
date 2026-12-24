@@ -18,9 +18,12 @@ use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 mod day;
+mod extras;
 mod frame;
 pub mod icon;
+mod wheel;
 use day::{Day, DAY, RANGES};
+pub use extras::{Extras, LightStatus};
 
 mod ui {
     slint::include_modules!();
@@ -60,6 +63,8 @@ pub struct Saved {
     pub theme: Theme,
     pub heat_limit: Option<u8>,
     pub tray_number: bool,
+    /// Starts as the compact window, for a game.
+    pub compact: bool,
 }
 
 /// Does the tray open when the user signs in?
@@ -82,7 +87,14 @@ pub fn open(
     startup: Startup,
     saved: Saved,
     actions: Actions,
+    extras: Extras,
 ) -> Result<(), PlatformError> {
+    if saved.compact {
+        // Appears without taking the keyboard: it must not pull anyone out of a game.
+        slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|window| window.with_active(false))
+            .select()?;
+    }
     let window = MainWindow::new()?;
     window.set_window_title(title(simulated).into());
     window.set_version(VERSION.into());
@@ -91,7 +103,8 @@ pub fn open(
     window.set_simulated(simulated);
     let animated = animations_enabled();
     window.set_animated(animated);
-    window.set_opening(if animated { 0 } else { 3 });
+    window.set_opening(if animated && !saved.compact { 0 } else { 3 });
+    window.set_start_compact(saved.compact);
     window.set_bars(ModelRc::new(VecModel::from(vec![0.0; BARS])));
     window.set_dots(ModelRc::new(VecModel::from(dots())));
 
@@ -201,7 +214,9 @@ pub fn open(
             }
         }
     });
-    frame::connect_compact(&window);
+    window.set_wheel(wheel::picture(416));
+    frame::connect_compact(&window, saved.compact);
+    let pages = extras::connect(&window, extras);
     window.on_history_clicked(actions.open_history);
     window.on_releases_clicked(actions.open_releases);
     window.set_startup(startup as i32);
@@ -219,6 +234,7 @@ pub fn open(
         }
     });
     let mut shown = Snapshot::initial();
+    let last = Rc::clone(&pages);
     let mut styled = None;
     let mut heat = HeatWarning::default();
     let began = Instant::now();
@@ -241,6 +257,7 @@ pub fn open(
                 styled = Some(look);
             }
             window.set_shown(!window.window().is_minimized());
+            pages.borrow_mut().tick(&window, shown.reading.cpu_c);
             if switched.take() {
                 show(&window, &shown, &series.borrow());
             }
@@ -258,6 +275,7 @@ pub fn open(
         },
     );
     let result = window.run();
+    last.borrow_mut().save();
     let _ = controls.send(Control::Stop);
     // A reading stuck in the firmware must not hold the window open.
     let limit = Instant::now() + Duration::from_millis(500);

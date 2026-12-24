@@ -1,6 +1,7 @@
-//! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Read-only.
+//! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Never controls the fans.
 #![windows_subsystem = "windows"]
 
+mod extras;
 mod number;
 mod startup;
 mod text;
@@ -8,10 +9,16 @@ mod window;
 
 use fansentry_core::monitor::{self, Connect, Control, Snapshot};
 use fansentry_core::{tr, trf, History, Language, ReadError};
+use fansentry_games::{
+    load_rules, power_mode, running_apps, save_rules, set_power_mode, PowerMode,
+};
+use fansentry_lights::Scene;
 use fansentry_sim::{Scenario, Simulator};
+use fansentry_ui::LightStatus;
 use fansentry_wmi::{
-    harden_process, load_heat_limit, load_language, load_theme, load_tray_number, load_unit,
-    local_timestamp, model, save_heat_limit, save_language, save_theme, save_tray_number,
+    harden_process, load_heat_limit, load_language, load_light, load_light_control,
+    load_light_status, load_theme, load_tray_number, load_unit, local_timestamp, model,
+    save_heat_limit, save_language, save_light, save_light_control, save_theme, save_tray_number,
     save_unit, Laptop,
 };
 use std::fs::{self, File, OpenOptions};
@@ -55,6 +62,10 @@ fn main() -> ExitCode {
     // The tray opens the window with `--window`, in another process.
     let window_only = list.first() == Some(&"--window");
     if window_only {
+        list.remove(0);
+    }
+    let compact = window_only && list.first() == Some(&"--compact");
+    if compact {
         list.remove(0);
     }
     let name = list.get(1).map(|n| n.to_string());
@@ -107,7 +118,7 @@ fn main() -> ExitCode {
     // Made-up numbers do not go into the real history.
     let path = simulate.is_none().then(History::default_path).flatten();
     if window_only {
-        let fixed = forced.is_some();
+        let fixed = forced.is_some() || simulate.is_some();
         let actions = fansentry_ui::Actions {
             save_language: if fixed { |_| () } else { save_language },
             save_unit: if fixed { |_| () } else { save_unit },
@@ -122,6 +133,35 @@ fn main() -> ExitCode {
             theme: load_theme(),
             heat_limit: load_heat_limit(),
             tray_number: load_tray_number(),
+            compact,
+        };
+        // A simulation changes neither the real light nor Windows.
+        let real = simulate.is_none();
+        let extras = fansentry_ui::Extras {
+            scene: load_light()
+                .and_then(|text| Scene::from_text(&text))
+                .unwrap_or_default(),
+            light_control: load_light_control(),
+            rules: load_rules(),
+            save_scene: if real {
+                |s| save_light(&s.to_text())
+            } else {
+                |_| ()
+            },
+            save_light_control: if real { save_light_control } else { |_| () },
+            light_status: if real {
+                || LightStatus::from_name(&load_light_status())
+            } else {
+                || LightStatus::Working
+            },
+            save_rules: if real { save_rules } else { |_| true },
+            power: if real {
+                power_mode
+            } else {
+                || Some(PowerMode::Balanced)
+            },
+            set_power: if real { set_power_mode } else { |_| true },
+            programs: running_apps,
         };
         let (model, starts) = match simulate {
             Some(_) => (None, fansentry_ui::Startup::Unavailable),
@@ -136,6 +176,7 @@ fn main() -> ExitCode {
             starts,
             saved,
             actions,
+            extras,
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

@@ -1,0 +1,14 @@
+[package]
+name = "fansentry-lights"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+windows = { version = "0.101.0", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading"] }
+
+# This crate does not inherit the ban on `unsafe`: it talks to Windows directly.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -11,12 +11,15 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, SystemParametersInfoW, SPI_GETWORKAREA,
 };
 
 /// Size of the compact window, as in `window.slint`.
 const COMPACT: (f32, f32) = (292.0, 72.0);
+/// The full one, with its title bar.
+const FULL: (f32, f32) = (800.0, 680.0);
 const MARGIN: f32 = 16.0;
 
 /// Title bar in the same theme as the window, and round corners even without a title bar.
@@ -64,15 +67,28 @@ pub fn windows_is_dark() -> bool {
 }
 
 /// Moves the window when it shrinks, grows or is dragged. Each size remembers its place.
-pub fn connect_compact(window: &MainWindow) {
+/// With `compact`, the window opens for the first time already small.
+pub fn connect_compact(window: &MainWindow, compact: bool) {
+    if compact {
+        // SAFETY: plain query. The window does not know its own scale before it exists.
+        let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+        if let Some(p) = corner(scale) {
+            window.window().set_position(p);
+        }
+    }
     let large = Cell::new(None);
     let small = Cell::new(None);
+    // The first "became compact" of a window that opens so is not a change of place.
+    let opening = Cell::new(compact);
     window.on_compact_changed({
         let weak = window.as_weak();
         move |compact| {
             let Some(window) = weak.upgrade() else {
                 return;
             };
+            if opening.take() && compact {
+                return;
+            }
             let here = window.window().position();
             let next = if compact {
                 large.set(Some(here));
@@ -81,7 +97,10 @@ pub fn connect_compact(window: &MainWindow) {
                     .or_else(|| corner(window.window().scale_factor()))
             } else {
                 small.set(Some(here));
-                large.get()
+                // Opened already small: there is no earlier place, and the corner has no room.
+                large
+                    .get()
+                    .or_else(|| middle(window.window().scale_factor()))
             };
             if let Some(p) = next {
                 window.window().set_position(p);
@@ -102,8 +121,7 @@ pub fn connect_compact(window: &MainWindow) {
     });
 }
 
-/// Bottom right corner of the main screen, above the taskbar.
-fn corner(scale: f32) -> Option<PhysicalPosition> {
+fn work_area() -> Option<RECT> {
     let mut area = RECT::default();
     // SAFETY: this query writes a RECT to the pointer, which is valid during the call.
     unsafe {
@@ -115,6 +133,23 @@ fn corner(scale: f32) -> Option<PhysicalPosition> {
         )
     }
     .ok()?;
+    Some(area)
+}
+
+/// Middle of the main screen, for the full window.
+fn middle(scale: f32) -> Option<PhysicalPosition> {
+    let area = work_area()?;
+    let place =
+        |from: i32, to: i32, size: f32| from + ((to - from - (size * scale) as i32) / 2).max(0);
+    Some(PhysicalPosition::new(
+        place(area.left, area.right, FULL.0),
+        place(area.top, area.bottom, FULL.1),
+    ))
+}
+
+/// Bottom right corner of the main screen, above the taskbar.
+fn corner(scale: f32) -> Option<PhysicalPosition> {
+    let area = work_area()?;
     Some(PhysicalPosition::new(
         area.right - ((COMPACT.0 + MARGIN) * scale) as i32,
         area.bottom - ((COMPACT.1 + MARGIN) * scale) as i32,
