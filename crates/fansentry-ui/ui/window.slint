@@ -123,6 +123,11 @@ export component MainWindow inherits Window {
     callback compact-changed(bool);
     callback compact-dragged(float, float);
     changed compact => { root.compact-changed(root.compact); }
+    // Full screen: everything grows together, in the middle of the screen.
+    in property <bool> full;
+    in property <length> screen-width;
+    in property <length> screen-height;
+    callback full-clicked();
     // The Slint badge has its own palette.
     function match-palette() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
     init => {
@@ -152,8 +157,10 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable";
     no-frame: compact;
     always-on-top: compact;
-    width: compact ? 312px : 800px;
-    height: compact ? 72px : 644px;
+    property <length> content-width: compact ? 312px : 800px;
+    property <length> content-height: compact ? 72px : 644px;
+    width: full ? screen-width : content-width;
+    height: full ? screen-height : content-height;
     forward-focus: keys;
 
     // 25 frames per second are enough for a slow spin and cost little. The opening is faster and short.
@@ -173,6 +180,10 @@ export component MainWindow inherits Window {
     }
 
     keys := FocusScope {
+    x: (parent.width - self.width) / 2;
+    y: (parent.height - self.height) / 2;
+    width: root.content-width;
+    height: root.content-height;
     focus-on-tab-navigation: false;
     capture-key-pressed(e) => {
         // Any key skips the opening, and still does what it does.
@@ -186,6 +197,10 @@ export component MainWindow inherits Window {
             } else {
                 root.page = root.page == Page.about ? Page.settings : Page.home;
             }
+            return accept;
+        }
+        if ((e.text == Key.F11 && !root.compact) || (e.text == Key.Escape && root.full)) {
+            root.full-clicked();
             return accept;
         }
         reject
@@ -426,12 +441,18 @@ export component MainWindow inherits Window {
         HorizontalLayout {
             height: 34px;
             spacing: 10px;
-            Button { text: Lang.t("Compact window", "Janela compacta", "Ventana compacta"); reachable: root.page == Page.home; activated => { root.page = Page.compact; } }
+            Button { text: Lang.t("Compact window", "Janela compacta", "Ventana compacta"); reachable: root.page == Page.home; activated => { if (root.full) { root.full-clicked(); } root.page = Page.compact; } }
             Rectangle { horizontal-stretch: 1; }
             Button { text: Lang.t("Lights", "Luzes", "Luces"); reachable: root.page == Page.home; activated => { root.page = Page.lights; } }
             Button { text: Lang.t("Games", "Jogos", "Juegos"); reachable: root.page == Page.home; activated => { root.page = Page.games; } }
             Button { text: Lang.t("Summary", "Resumo", "Resumen"); reachable: root.page == Page.home; activated => { root.page = Page.summary; } }
             Button { text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
+            Button {
+                icon: root.full ? "M13 6H8V1M8 6L13 1M1 8H6V13M6 8L1 13" : "M8 1H13V6M13 1L8 6M6 13H1V8M1 13L6 8";
+                text: root.full ? Lang.t("Leave full screen", "Sair da tela cheia", "Salir de pantalla completa") : Lang.t("Full screen", "Tela cheia", "Pantalla completa");
+                reachable: root.page == Page.home;
+                activated => { root.full-clicked(); }
+            }
         }
     }
 

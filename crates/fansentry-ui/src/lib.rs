@@ -60,6 +60,9 @@ pub struct Setup {
     pub extras: Extras,
 }
 
+/// Size of the color wheel, as in `lights.slint`.
+const WHEEL: f32 = 208.0;
+
 /// Opens the window and only returns when it closes.
 pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let Setup {
@@ -132,8 +135,8 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         });
     });
     // Receives on the UI thread without blocking: a short timer checks whether anything arrived.
-    window.set_wheel(wheel::picture(416));
     frame::connect_compact(&window, saved.compact);
+    let full = frame::connect_full(&window);
     let pages = extras::connect(&window, extras);
     let visible = Arc::new(AtomicBool::new(true));
     let (output, usages) = mpsc::channel();
@@ -154,12 +157,17 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                 return;
             };
             // Only once the window exists, and again when the theme changes.
-            let look = (window.get_dark(), window.get_compact());
+            full.fit(&window);
+            let look = (window.get_dark(), window.get_compact(), window.get_full());
             if styled != Some(look) {
                 if styled.is_none() {
                     icon::apply();
                 }
-                frame::style(look.0);
+                frame::style(look.0, look.2);
+                // One pixel of the picture for each one of the screen: anything else has jagged edges.
+                window.set_wheel(wheel::picture(
+                    (WHEEL * window.window().scale_factor()).round() as u32,
+                ));
                 styled = Some(look);
             }
             // Drawing and measuring stop while nobody can see them. The compact window is on top.

@@ -1,4 +1,4 @@
-//! The picture of the color wheel, drawn once when the window opens.
+//! The picture of the color wheel, drawn in the size it has on the screen.
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 

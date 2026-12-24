@@ -125,6 +125,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Summary of the last 24 hours, and chart of 10 minutes, 1 hour or 24 hours
 - [x] High temperature warning with no notification and no sound: the number turns gold in the tray icon and in the window. Off by default
 - [x] Automatic, light or dark colors, and optional temperature in the tray icon
+- [x] Full screen, with the button in the corner or F11, in the simulator
 - [x] Compact window, always on top. A stuck fan brings the full window back
 - [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
@@ -149,7 +150,8 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Keyboard zones of other models, in the simulator: read from the description AWCC leaves in `ProgramData`, or the G15 5515 by name. Without four known zones, nothing is sent and the page says so. Per-key keyboards are not supported
 - [x] CPU, graphics card and memory usage, in the simulator: standard Windows counters, only while the window is open and not minimized. The tray does not measure it and the history does not keep it
 - [x] A laptop that reports no graphics card items says so in the window, in the simulator
-- [ ] First run on the laptop, with the maintainer watching: order of the zones, colors, flicker and conflict with AWCC (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
+- [x] First run on the laptop, with the maintainer watching: order of the zones and colors (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
+- [ ] On the laptop: flicker and conflict with AWCC
 - [x] On the laptop: which zone ids the controller uses. Confirmed on the 5515 on 2026-12-24: 0x08 to 0x0B, from left to right; 0x00 to 0x03 and 0x10 to 0x13 change nothing
 - [ ] On the laptop: the new effects, lights on battery, and usage numbers compared with Task Manager. Zones of other models need reports from owners
 - [x] Per-game rules: light, Windows power mode and compact window, in the simulator

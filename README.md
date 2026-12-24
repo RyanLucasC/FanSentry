@@ -28,10 +28,11 @@
 - Keeps a size-limited CSV history that opens in Excel.
 - Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and you can change it in Settings.
 - Sums up the last 24 hours: highest and average temperature, and time spent in each range.
+- Fills the screen with the button in the corner or F11.
 - Has a compact window that stays on top, for games in a window or borderless.
 - Can show the temperature in the tray icon and turn it gold when the CPU is too hot, with no notification to interrupt a game.
 - Shows how much of the CPU, graphics card and memory is in use, also in the compact window. It is read only while the window is open and not minimized, and is not saved in the history.
-- Colors the laptop keyboard by zone, with a color wheel, twelve ready colors, RGB values and brightness. **Experimental** and off by default: it was only tested in simulation.
+- Colors the laptop keyboard by zone, with a color wheel, twelve ready colors, RGB values and brightness. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
 - Has seven keyboard effects: fixed, breathing, blink, two colors, color cycle, rainbow across the zones and CPU heat. There are three speeds, never faster than one change per second.
 - Turns the keyboard lights off in one click, dims them or turns them off on battery, and saves up to four themes with a name.
 - Switches the keyboard light, the Windows power mode and the compact window when a game you chose opens, and puts them back afterwards.
@@ -136,7 +137,7 @@ Protections, known limits and sources are in [docs/SECURITY.md](docs/SECURITY.md
 
 ## What is next
 
-Switching between Balanced and G-Mode. After that, a fan curve. The keyboard lights still need a test on the laptop. Details are in the [plan](PLAN.md).
+Switching between Balanced and G-Mode. After that, a fan curve. The keyboard light effects still need a test on the laptop. Details are in the [plan](PLAN.md).
 
 ## License
 

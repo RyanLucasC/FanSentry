@@ -1,16 +1,20 @@
-//! What Slint does not offer about the window itself: theme of the title bar and the compact mode.
+//! What Slint does not offer about the window itself: theme of the title bar, the compact mode and
+//! full screen.
 
 use crate::ui::MainWindow;
+use slint::platform::WindowEvent;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::Cell;
+use std::rc::Rc;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND,
+    DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
@@ -22,14 +26,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// Size of the compact window, as in `window.slint`.
 const COMPACT: (f32, f32) = (312.0, 72.0);
-/// The full one, with its title bar.
-const FULL: (f32, f32) = (800.0, 680.0);
+/// The large one, as in `window.slint`, and the height of its title bar.
+const LARGE: (f32, f32) = (800.0, 644.0);
+const TITLE_BAR: f32 = 36.0;
 const MARGIN: f32 = 16.0;
 
-/// Title bar in the same theme as the window, and round corners even without a title bar.
-pub fn style(dark: bool) {
-    extern "system" fn each(window: HWND, dark: LPARAM) -> BOOL {
-        let (dark, corners) = (BOOL(dark.0 as i32), DWMWCP_ROUND);
+/// Title bar in the same theme as the window, and round corners even without a title bar, except
+/// in full screen.
+pub fn style(dark: bool, full: bool) {
+    type Style = (BOOL, DWM_WINDOW_CORNER_PREFERENCE);
+    extern "system" fn each(window: HWND, style: LPARAM) -> BOOL {
+        // SAFETY: `style` points to a local variable of the caller, alive during the call.
+        let (dark, corners) = unsafe { *(style.0 as *const Style) };
         // SAFETY: each pointer comes with the size of its variable. Old versions of Windows refuse
         // the attribute, and then the window only looks different.
         unsafe {
@@ -48,8 +56,15 @@ pub fn style(dark: bool) {
         }
         BOOL(1)
     }
-    // SAFETY: the callback only uses this thread's windows during the call.
-    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(dark.into())) };
+    let corners = if full {
+        DWMWCP_DONOTROUND
+    } else {
+        DWMWCP_ROUND
+    };
+    let style: Style = (BOOL::from(dark), corners);
+    let style = LPARAM(&raw const style as isize);
+    // SAFETY: the callback only uses this thread's windows, and `style`, during the call.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), style) };
 }
 
 /// One of the two Windows theme choices, `AppsUseLightTheme` or `SystemUsesLightTheme`. Dark if
@@ -129,13 +144,91 @@ pub fn connect_compact(window: &MainWindow, compact: bool) {
     });
 }
 
-/// Is another program covering the whole screen where this window is, such as a game?
-pub fn covered(window: &MainWindow) -> bool {
+/// Full screen. The window has a fixed layout, so it is the scale that grows, and text stays sharp.
+pub struct FullScreen {
+    /// Scale to go back to. `None` out of full screen.
+    normal: Cell<Option<f32>>,
+}
+
+pub fn connect_full(window: &MainWindow) -> Rc<FullScreen> {
+    let state = Rc::new(FullScreen {
+        normal: Cell::new(None),
+    });
+    window.on_full_clicked({
+        let (state, weak) = (Rc::clone(&state), window.as_weak());
+        move || {
+            if let Some(window) = weak.upgrade() {
+                state.toggle(&window);
+            }
+        }
+    });
+    state
+}
+
+impl FullScreen {
+    fn toggle(&self, window: &MainWindow) {
+        if let Some(scale) = self.normal.take() {
+            window.set_full(false);
+            set_scale(window, scale);
+            window.window().set_fullscreen(false);
+        } else {
+            self.normal.set(Some(window.window().scale_factor()));
+            window.window().set_fullscreen(true);
+            self.fit(window);
+        }
+    }
+
+    /// Fills the screen where the window is. Called again now and then: the resolution may change.
+    pub fn fit(&self, window: &MainWindow) {
+        if self.normal.get().is_none() {
+            return;
+        }
+        let Some((width, height)) = screen(window) else {
+            return;
+        };
+        let scale = (width / LARGE.0).min(height / LARGE.1);
+        set_scale(window, scale);
+        window.set_screen_width(width / scale);
+        window.set_screen_height(height / scale);
+        window.set_full(true);
+    }
+}
+
+fn set_scale(window: &MainWindow, scale_factor: f32) {
+    if window.window().scale_factor() != scale_factor {
+        let event = WindowEvent::ScaleFactorChanged { scale_factor };
+        window.window().dispatch_event(event);
+    }
+}
+
+/// Size, in pixels, of the screen where the window is.
+fn screen(window: &MainWindow) -> Option<(f32, f32)> {
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; the pointer refers to a live local variable.
+    let known = unsafe {
+        let monitor = MonitorFromPoint(center(window), MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut screen).as_bool()
+    };
+    let area = screen.rcMonitor;
+    known.then_some((
+        (area.right - area.left) as f32,
+        (area.bottom - area.top) as f32,
+    ))
+}
+
+fn center(window: &MainWindow) -> POINT {
     let (p, size) = (window.window().position(), window.window().size());
-    let middle = POINT {
+    POINT {
         x: p.x + size.width as i32 / 2,
         y: p.y + size.height as i32 / 2,
-    };
+    }
+}
+
+/// Is another program covering the whole screen where this window is, such as a game?
+pub fn covered(window: &MainWindow) -> bool {
     let (mut process, mut area) = (0, RECT::default());
     let mut screen = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -145,7 +238,7 @@ pub fn covered(window: &MainWindow) -> bool {
     unsafe {
         let front = GetForegroundWindow();
         GetWindowThreadProcessId(front, Some(&mut process));
-        let ours = MonitorFromPoint(middle, MONITOR_DEFAULTTONULL);
+        let ours = MonitorFromPoint(center(window), MONITOR_DEFAULTTONULL);
         if front.is_invalid() || process == GetCurrentProcessId() || ours.is_invalid() {
             return false;
         }
@@ -191,14 +284,14 @@ fn work_area() -> Option<RECT> {
     Some(area)
 }
 
-/// Middle of the main screen, for the full window.
+/// Middle of the main screen, for the large window.
 fn middle(scale: f32) -> Option<PhysicalPosition> {
     let area = work_area()?;
     let place =
         |from: i32, to: i32, size: f32| from + ((to - from - (size * scale) as i32) / 2).max(0);
     Some(PhysicalPosition::new(
-        place(area.left, area.right, FULL.0),
-        place(area.top, area.bottom, FULL.1),
+        place(area.left, area.right, LARGE.0),
+        place(area.top, area.bottom, LARGE.1 + TITLE_BAR),
     ))
 }
 
