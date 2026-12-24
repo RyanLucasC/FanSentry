@@ -31,7 +31,7 @@
 - Mostra quanto do processador, da placa de vídeo e da memória está em uso, também na janela compacta. Só lê isso com a janela aberta e não minimizada, e não guarda no histórico.
 - Colore o teclado do notebook por zonas, com roda de cores, doze cores prontas, valores RGB e brilho. **Experimental** e desligado de fábrica: só foi testado em simulação.
 - Tem sete efeitos para o teclado: fixo, respiração, piscar, duas cores, ciclo de cores, arco-íris pelas zonas e calor do processador. São três velocidades, nunca mais rápidas que uma troca por segundo.
-- Apaga as luzes do teclado com um botão, diminui ou apaga na bateria e guarda até quatro temas com nome.
+- Apaga as luzes do teclado em um clique, diminui ou apaga na bateria e guarda até quatro temas com nome.
 - Troca a luz do teclado, o modo de energia do Windows e a janela compacta quando abre um jogo que você escolheu, e desfaz tudo depois.
 - Mostra a temperatura em °C ou °F, em cores claras ou escuras.
 
@@ -84,7 +84,7 @@ Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o res
 
 3. Aceite o pedido de administrador. O programa não tem assinatura digital, então o Windows pode mostrar "Editor desconhecido".
 
-O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar, faz um teste e deixa a bandeja aberta. O FanSentry não inicia sozinho com o Windows: desde a versão 0.4.0, você pode ligar isso em Configurações.
+O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows: desde a versão 0.4.0, você pode ligar isso em Configurações.
 
 Para conferir se o download saiu mesmo deste repositório, com o [GitHub CLI](https://cli.github.com):
 

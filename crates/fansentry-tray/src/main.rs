@@ -18,9 +18,9 @@ use fansentry_ui::LightStatus;
 use fansentry_wmi::{
     harden_process, load_heat_limit, load_language, load_light, load_light_battery,
     load_light_control, load_light_status, load_light_themes, load_theme, load_tray_number,
-    load_unit, local_timestamp, model, save_heat_limit, save_language, save_light,
+    load_unit, local_timestamp, model, name_in_use, save_heat_limit, save_language, save_light,
     save_light_battery, save_light_control, save_light_themes, save_theme, save_tray_number,
-    save_unit, Laptop,
+    save_unit, Laptop, TRAY_NAME,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -28,11 +28,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
-};
-use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::core::{w, HSTRING};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -82,10 +80,10 @@ fn main() -> ExitCode {
     // The simulation can run alongside the real monitor.
     let single = match simulate {
         Some(_) => w!("Local\\FanSentryTraySimulated"),
-        None => w!("Local\\FanSentryTray"),
+        None => TRAY_NAME,
     };
     // Check before asking for administrator rights, so as not to ask for nothing.
-    if !window_only && exists(single) {
+    if !window_only && name_in_use(single) {
         message(already_open());
         return ExitCode::SUCCESS;
     }
@@ -95,7 +93,7 @@ fn main() -> ExitCode {
         Some(_) => None,
         None => {
             match Laptop::connect() {
-                Err(ReadError::NoPermission) => return ask_for_admin(window_only),
+                Err(ReadError::NoPermission) => return ask_for_admin(&arguments),
                 Err(ReadError::NoInterface) => {
                     message(tr("This computer does not have Dell's fan interface, which FanSentry reads.", "Este computador não tem a interface de ventoinhas da Dell que o FanSentry lê.", "Este equipo no tiene la interfaz de ventiladores de Dell que FanSentry lee."));
                     return ExitCode::FAILURE;
@@ -257,20 +255,6 @@ fn already_open() -> &'static str {
     )
 }
 
-/// Does another FanSentry hold this name? "Access denied" also means yes: it runs as administrator.
-fn exists(name: PCWSTR) -> bool {
-    // SAFETY: plain query; the handle, if any, is closed right away.
-    unsafe {
-        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) {
-            Ok(m) => {
-                let _ = CloseHandle(m);
-                true
-            }
-            Err(e) => e.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
-        }
-    }
-}
-
 /// Prevents anyone from swapping the .exe while the tray runs: the tray opens the window from it,
 /// already as administrator and with no new prompt. The real path goes through no links.
 fn lock_program() -> std::io::Result<(PathBuf, File)> {
@@ -283,7 +267,8 @@ fn lock_program() -> std::io::Result<(PathBuf, File)> {
     Ok((path, trava))
 }
 
-fn ask_for_admin(window_only: bool) -> ExitCode {
+/// `arguments` were already checked, and none of them has spaces.
+fn ask_for_admin(arguments: &[String]) -> ExitCode {
     let Ok(program) = std::env::current_exe() else {
         return ExitCode::FAILURE;
     };
@@ -293,7 +278,7 @@ fn ask_for_admin(window_only: bool) -> ExitCode {
             None,
             w!("runas"),
             &HSTRING::from(program.as_path()),
-            &HSTRING::from(if window_only { "--window" } else { "" }),
+            &HSTRING::from(arguments.join(" ")),
             None,
             SW_SHOWNORMAL,
         )

@@ -67,10 +67,20 @@ pub fn recent(path: &Path, now: &str, limit: Duration) -> Vec<(Duration, Reading
     let (Ok(text), Some(now)) = (file_tail(path), seconds(now)) else {
         return Vec::new();
     };
-    text.lines()
+    let mut newest = Duration::ZERO;
+    let mut rows: Vec<_> = text
+        .lines()
+        .rev()
         .filter_map(|l| row(l, now))
-        .filter(|(age, _)| *age <= limit)
-        .collect()
+        // If the clock went back, rows from before that overlap the new ones.
+        .filter(|(age, _)| {
+            let in_order = *age >= newest;
+            newest = newest.max(*age);
+            in_order && *age <= limit
+        })
+        .collect();
+    rows.reverse();
+    rows
 }
 
 /// Calls `visit` for every reading recorded at most `limit` ago, oldest first, including those
@@ -241,6 +251,23 @@ mod tests {
             ..Reading::default()
         };
         assert_eq!(line("h", &l, State::Normal), "h;90;;0;;;;normal\n");
+    }
+
+    #[test]
+    fn rows_stay_in_order_when_the_clock_goes_back() {
+        let path = std::env::temp_dir().join(format!("fansentry-c-{}.csv", std::process::id()));
+        let l = Reading {
+            cpu_c: Some(90),
+            ..Reading::default()
+        };
+        let text: String = ["07:20:00", "07:20:10", "07:20:12", "07:20:05", "07:20:07"]
+            .map(|t| line(&format!("2026-12-24 {t}"), &l, State::Normal))
+            .concat();
+        fs::write(&path, text).unwrap();
+        let r = recent(&path, "2026-12-24 07:20:20", Duration::from_secs(600));
+        fs::remove_file(&path).unwrap();
+        let ages: Vec<u64> = r.iter().map(|(age, _)| age.as_secs()).collect();
+        assert_eq!(ages, [20, 15, 13]);
     }
 
     #[test]

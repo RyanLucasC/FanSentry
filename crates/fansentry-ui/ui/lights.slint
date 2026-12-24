@@ -1,4 +1,4 @@
-import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Strip, Sheet, Field, Wheel } from "parts.slint";
+import { Lang, Theme, Motion, Label, Card, Button, Choice, Strip, Sheet, Field, Wheel } from "parts.slint";
 
 struct Shortcut { tint: color, name: string }
 
@@ -47,7 +47,7 @@ component Chip inherits Rectangle {
     in property <bool> reachable;
     callback picked();
     callback removed();
-    width: 112px;
+    width: 116px;
     height: 34px;
     border-radius: 17px;
     background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0.6);
@@ -72,7 +72,7 @@ component Chip inherits Rectangle {
         }
     }
     touch := TouchArea { enabled: root.reachable; mouse-cursor: pointer; clicked => { root.picked(); } }
-    Label { x: 14px; width: parent.width - 44px; text: root.name; font-size: 13px; overflow: elide; }
+    Label { x: 13px; width: parent.width - 42px; text: root.name; font-size: 13px; overflow: elide; }
     Rectangle {
         x: parent.width - self.width - 4px;
         width: 26px;
@@ -124,9 +124,11 @@ export component LightsPage inherits Sheet {
     // -1 paints every zone at once. 4 is the second color of the effect with two.
     property <int> zone: -1;
     property <color> chosen: zone == 4 ? second : zones[max(0, zone)];
-    changed effect => { if (root.effect != 3 && root.zone == 4) { root.zone = -1; } }
+    changed effect => { if (root.effect == 3 || root.zone == 4) { root.zone = -1; } }
     // Kept apart from the color: black, white and gray cannot give the hue back.
     property <bool> refused;
+    // Shows the numbers of the color in place of the ready ones.
+    property <bool> exact;
     property <float> hue;
     property <float> saturation;
     property <float> light: 1;
@@ -158,52 +160,47 @@ export component LightsPage inherits Sheet {
     ];
     title: Lang.t("Keyboard light", "Luz do teclado", "Luz del teclado");
 
-    if root.on: HorizontalLayout {
+    HorizontalLayout {
         x: parent.width - self.width - 22px;
-        y: 31px;
+        y: 30px;
         width: self.preferred-width;
-        height: 34px;
-        Button { text: root.lit ? Lang.t("Turn lights off", "Apagar luzes", "Apagar luces") : Lang.t("Turn lights on", "Acender luzes", "Encender luces"); reachable: root.active; activated => { root.lit-clicked(); } }
+        height: 36px;
+        Choice {
+            cell: 112px;
+            options: [Lang.t("Don't control", "Não controlar", "No controlar"), Lang.t("Off", "Apagada", "Apagada"), Lang.t("On", "Acesa", "Encendida")];
+            current: !root.on ? 0 : root.lit ? 2 : 1;
+            reachable: root.active;
+            chosen(i) => {
+                // First how the light should be, and only then the control of the keyboard.
+                if (i > 0 && root.lit != (i == 2)) { root.lit-clicked(); }
+                if (root.on != (i > 0)) { root.toggled(); }
+            }
+        }
     }
 
     VerticalLayout {
         x: 22px;
-        y: 84px;
+        y: 78px;
         width: parent.width - 44px;
         spacing: 12px;
         alignment: start;
+        Label { height: 18px; text: root.note; color: Theme.muted; font-size: 13px; overflow: elide; }
         Card {
-            HorizontalLayout {
-                padding: 14px;
-                padding-left: 20px;
-                padding-right: 20px;
-                spacing: 20px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 4px;
-                    Label { text: Lang.t("FanSentry controls the light", "O FanSentry controla a luz", "FanSentry controla la luz"); font-weight: 600; }
-                    Label { text: root.note; color: Theme.muted; wrap: word-wrap; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Toggle { label: Lang.t("FanSentry controls the light", "O FanSentry controla a luz", "FanSentry controla la luz"); on: root.on; reachable: root.active; toggled => { root.toggled(); } }
-                }
-            }
-        }
-        Card {
-            height: 108px;
+            height: 116px;
             // Five rows of keys, colored by zone. It is a drawing, not the exact layout.
             for column[z] in root.zones-now: Rectangle {
                 x: 20px + z * (parent.width - 40px) / 4;
                 y: 12px;
                 width: (parent.width - 40px) / 4;
                 height: parent.height - 24px;
+                // The two colors take turns on the whole keyboard.
+                function pick() { if (root.effect != 3) { root.zone = z; } }
                 property <bool> picked: root.zone == z || root.zone == -1 || root.zone == 4;
                 accessible-role: button;
                 accessible-label: Lang.t("Zone ", "Zona ", "Zona ") + (z + 1);
                 accessible-checkable: true;
                 accessible-checked: picked;
-                accessible-action-default => { root.zone = z; }
+                accessible-action-default => { self.pick(); }
                 for key in 20: Rectangle {
                     x: mod(key, 4) * parent.width / 4 + 3px;
                     y: floor(key / 4) * parent.height / 5 + 2px;
@@ -212,7 +209,7 @@ export component LightsPage inherits Sheet {
                     border-radius: 5px;
                     background: root.on ? column : Theme.raised;
                     opacity: parent.picked ? 1 : 0.35;
-                    animate background { duration: Motion.on ? 250ms : 0ms; }
+                    animate background { duration: Motion.medium; }
                     animate opacity { duration: Motion.medium; }
                 }
                 Rectangle {
@@ -224,23 +221,25 @@ export component LightsPage inherits Sheet {
                     enabled: root.active;
                     key-pressed(e) => {
                         if (e.text == Key.Return || e.text == Key.Space) {
-                            root.zone = z;
+                            parent.pick();
                             return accept;
                         }
                         reject
                     }
                 }
-                TouchArea { mouse-cursor: pointer; clicked => { root.zone = z; } }
+                TouchArea { enabled: root.paintable && root.effect != 3; mouse-cursor: pointer; clicked => { parent.pick(); } }
             }
         }
+        Choice { cell: 107px; size: 13px; options: [Lang.t("Fixed", "Fixo", "Fijo"), Lang.t("Breathing", "Respirar", "Respirar"), Lang.t("Blink", "Piscar", "Parpadeo"), Lang.t("Two colors", "Duas cores", "Dos colores"), Lang.t("Cycle", "Ciclo", "Ciclo"), Lang.t("Rainbow", "Arco-íris", "Arcoíris"), Lang.t("CPU heat", "Calor da CPU", "Calor de la CPU")]; current: root.effect; reachable: root.active; chosen(i) => { root.effect-clicked(i); } }
         HorizontalLayout {
             spacing: 12px;
             Card {
                 width: 470px;
                 height: 264px;
-                opacity: root.paintable ? 1 : 0.4;
-                animate opacity { duration: Motion.medium; }
-                HorizontalLayout {
+                opacity: root.on && root.lit ? 1 : 0.4;
+                animate opacity { duration: Motion.control; }
+                if root.effect > 3: Label { text: Lang.t("This effect chooses its own colors.", "Este efeito escolhe as próprias cores.", "Este efecto elige sus propios colores."); color: Theme.muted; }
+                if root.effect < 4: HorizontalLayout {
                     padding: 20px;
                     spacing: 22px;
                     VerticalLayout {
@@ -268,33 +267,32 @@ export component LightsPage inherits Sheet {
                             reachable: root.active;
                             chosen(i) => { root.zone = i == 1 ? 4 : -1; }
                         }
-                        if root.effect != 3: Choice {
-                            cell: 38px;
-                            thickness: 26px;
-                            size: 12px;
-                            options: [Lang.t("All", "Todas", "Todas"), "1", "2", "3", "4"];
-                            current: root.zone + 1;
-                            reachable: root.active;
-                            chosen(i) => { root.zone = i - 1; }
+                        if root.effect != 3 && root.zone < 0: Label { height: 32px; text: Lang.t("Click a part of the keyboard\nto color only that part.", "Clique em uma parte do teclado\npara colorir só ela.", "Haz clic en una parte del teclado\npara colorear solo esa."); color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        if root.effect != 3 && root.zone >= 0: HorizontalLayout {
+                            alignment: start;
+                            Button { text: Lang.t("Whole keyboard", "Teclado inteiro", "Todo el teclado"); reachable: root.active && root.paintable; activated => { root.zone = -1; } }
                         }
-                        Rectangle {
-                            height: 58px;
+                        if !root.exact: Rectangle {
+                            height: 66px;
                             for shortcut[i] in root.shortcuts: Swatch {
                                 x: mod(i, 6) * (parent.width - self.width) / 5;
-                                y: floor(i / 6) * 32px;
+                                y: 4px + floor(i / 6) * 32px;
                                 shortcut: shortcut;
                                 current: root.chosen == shortcut.tint;
                                 reachable: root.active && root.paintable;
                                 picked => { root.painted(root.zone, shortcut.tint); }
                             }
                         }
-                        HorizontalLayout {
+                        if root.exact: VerticalLayout {
                             spacing: 6px;
-                            Field { label: "R"; name: Lang.t("Red, 0 to 255", "Vermelho, 0 a 255", "Rojo, 0 a 255"); value: root.chosen.red; reachable: root.active && root.paintable; entered(t) => { root.mix(t, root.chosen.green, root.chosen.blue); } }
-                            Field { label: "G"; name: Lang.t("Green, 0 to 255", "Verde, 0 a 255", "Verde, 0 a 255"); value: root.chosen.green; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, t, root.chosen.blue); } }
-                            Field { label: "B"; name: Lang.t("Blue, 0 to 255", "Azul, 0 a 255", "Azul, 0 a 255"); value: root.chosen.blue; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, root.chosen.green, t); } }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Field { label: "R"; name: Lang.t("Red, 0 to 255", "Vermelho, 0 a 255", "Rojo, 0 a 255"); value: root.chosen.red; reachable: root.active && root.paintable; entered(t) => { root.mix(t, root.chosen.green, root.chosen.blue); } }
+                                Field { label: "G"; name: Lang.t("Green, 0 to 255", "Verde, 0 a 255", "Verde, 0 a 255"); value: root.chosen.green; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, t, root.chosen.blue); } }
+                                Field { label: "B"; name: Lang.t("Blue, 0 to 255", "Azul, 0 a 255", "Azul, 0 a 255"); value: root.chosen.blue; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, root.chosen.green, t); } }
+                            }
+                            Field { name: Lang.t("Color code", "Código da cor", "Código del color"); value: root.color-name(root.chosen); reachable: root.active && root.paintable; entered(t) => { root.typed(root.zone, t); } }
                         }
-                        Field { name: Lang.t("Color code", "Código da cor", "Código del color"); value: root.color-name(root.chosen); reachable: root.active && root.paintable; entered(t) => { root.typed(root.zone, t); } }
                         Label { text: Lang.t("Light or dark tone", "Tom claro ou escuro", "Tono claro u oscuro"); color: Theme.muted; font-size: 13px; }
                         Strip {
                             label: Lang.t("Light or dark tone", "Tom claro ou escuro", "Tono claro u oscuro");
@@ -303,49 +301,38 @@ export component LightsPage inherits Sheet {
                             track: @linear-gradient(90deg, #000000, hsv(root.hue, root.saturation, 1));
                             moved(v) => { root.pick(root.hue, root.saturation, v); }
                         }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button { text: root.exact ? Lang.t("Ready colors", "Cores prontas", "Colores listos") : Lang.t("RGB and code", "RGB e código", "RGB y código"); reachable: root.active && root.paintable; activated => { root.exact = !root.exact; } }
+                        }
                     }
                 }
             }
             Card {
                 horizontal-stretch: 1;
                 VerticalLayout {
-                    padding: 14px;
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    alignment: space-between;
-                    Label { text: Lang.t("Effect", "Efeito", "Efecto"); font-weight: 600; }
-                    HorizontalLayout {
-                        alignment: start;
-                        Choice { cell: 78px; thickness: 25px; size: 12px; options: [Lang.t("Fixed", "Fixo", "Fijo"), Lang.t("Breathing", "Respirar", "Respirar"), Lang.t("Blink", "Piscar", "Parpadeo")]; current: root.effect - 0; idle: root.effect < 0 || root.effect > 2; reachable: root.active; chosen(i) => { root.effect-clicked(i + 0); } }
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Choice { cell: 78px; thickness: 25px; size: 12px; options: [Lang.t("Two colors", "Duas cores", "Dos colores"), Lang.t("Cycle", "Ciclo", "Ciclo"), Lang.t("Rainbow", "Arco-íris", "Arcoíris")]; current: root.effect - 3; idle: root.effect < 3 || root.effect > 5; reachable: root.active; chosen(i) => { root.effect-clicked(i + 3); } }
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Choice { cell: 112px; thickness: 25px; size: 12px; options: [Lang.t("CPU heat", "Calor da CPU", "Calor de la CPU")]; current: root.effect - 6; idle: root.effect < 6 || root.effect > 6; reachable: root.active; chosen(i) => { root.effect-clicked(i + 6); } }
-                    }
-                    HorizontalLayout {
-                        opacity: root.moving ? 1 : 0.4;
-                        animate opacity { duration: Motion.medium; }
-                        Label { text: Lang.t("Speed", "Velocidade", "Velocidad"); font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; }
-                        Choice { cell: 50px; thickness: 22px; size: 12px; options: [Lang.t("Slow", "Lenta", "Lenta"), Lang.t("Medium", "Média", "Media"), Lang.t("Fast", "Rápida", "Rápida")]; current: root.speed; reachable: root.active && root.moving; chosen(i) => { root.speed-clicked(i); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Label { text: Lang.t("Brightness", "Brilho", "Brillo"); font-size: 13px; vertical-alignment: center; }
+                    padding: 20px;
+                    spacing: 18px;
+                    alignment: start;
+                    VerticalLayout {
+                        spacing: 8px;
+                        Label { text: Lang.t("Brightness", "Brilho", "Brillo"); font-weight: 600; }
                         Strip {
-                            horizontal-stretch: 1;
                             label: Lang.t("Brightness", "Brilho", "Brillo");
                             value: root.brightness;
                             reachable: root.active;
                             moved(v) => { root.brightness-moved(v); }
                         }
                     }
-                    HorizontalLayout {
-                        Label { text: Lang.t("On battery", "Na bateria", "Con batería"); font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; }
-                        Choice { cell: 50px; thickness: 22px; size: 12px; options: [Lang.t("Same", "Igual", "Igual"), Lang.t("Dim", "Fraca", "Tenue"), Lang.t("Off", "Apagar", "Apagar")]; current: root.battery; reachable: root.active; chosen(i) => { root.battery-clicked(i); } }
+                    VerticalLayout {
+                        spacing: 8px;
+                        Label { text: Lang.t("On battery", "Na bateria", "Con batería"); font-weight: 600; }
+                        Choice { cell: 76px; thickness: 26px; size: 13px; options: [Lang.t("Same", "Igual", "Igual"), Lang.t("Dim", "Fraca", "Tenue"), Lang.t("Off", "Apagada", "Apagada")]; current: root.battery; reachable: root.active; chosen(i) => { root.battery-clicked(i); } }
+                    }
+                    if root.moving: VerticalLayout {
+                        spacing: 8px;
+                        Label { text: Lang.t("Speed of the effect", "Velocidade do efeito", "Velocidad del efecto"); font-weight: 600; }
+                        Choice { cell: 76px; thickness: 26px; size: 13px; options: [Lang.t("Slow", "Lenta", "Lenta"), Lang.t("Medium", "Média", "Media"), Lang.t("Fast", "Rápida", "Rápida")]; current: root.speed; reachable: root.active; chosen(i) => { root.speed-clicked(i); } }
                     }
                 }
             }
@@ -357,15 +344,15 @@ export component LightsPage inherits Sheet {
                 spacing: 8px;
                 alignment: start;
                 Rectangle {
-                    width: 164px;
+                    width: 126px;
                     height: 34px;
                     border-radius: 17px;
                     border-width: name.has-focus ? 2px : 1px;
                     border-color: name.has-focus ? Theme.text : Theme.control;
-                    Label { x: 16px; visible: name.text == ""; text: root.full ? Lang.t("Remove one first", "Remova um antes", "Quita uno antes") : root.refused ? Lang.t("Up to 14 letters", "Até 14 letras", "Hasta 14 letras") : Lang.t("Theme name", "Nome do tema", "Nombre del tema"); color: Theme.muted; font-size: 13px; }
+                    Label { x: 14px; visible: name.text == ""; text: root.full ? Lang.t("Remove one", "Remova um", "Quita uno") : root.refused ? Lang.t("Up to 12 letters", "Até 12 letras", "Hasta 12 letras") : Lang.t("Theme name", "Nome do tema", "Nombre"); color: Theme.muted; font-size: 13px; }
                     name := TextInput {
-                        x: 16px;
-                        width: parent.width - 32px;
+                        x: 14px;
+                        width: parent.width - 24px;
                         height: parent.height;
                         vertical-alignment: center;
                         font-size: 13px;
@@ -388,12 +375,11 @@ export component LightsPage inherits Sheet {
         }
     }
 
+    // Without a name, it gets one.
     function keep() {
-        if (name.text != "") {
-            root.refused = !root.theme-saved(name.text);
-            // Emptied either way: the hint takes the place of the text.
-            name.text = "";
-        }
+        root.refused = !root.theme-saved(name.text);
+        // Emptied either way: the hint takes the place of the text.
+        name.text = "";
     }
 
     function pick(h: float, s: float, v: float) {

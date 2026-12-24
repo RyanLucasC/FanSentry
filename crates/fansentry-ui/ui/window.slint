@@ -1,5 +1,5 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
-import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Question, Mark, Degrees } from "parts.slint";
+import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Question, Mark, Degrees, Sheet } from "parts.slint";
 import { LightsPage } from "lights.slint";
 import { GamesPage, GameRow } from "games.slint";
 export { Lang }
@@ -131,6 +131,10 @@ export component MainWindow inherits Window {
     changed dark => { root.match-palette(); }
     property <string> unit-symbol: unit == 1 ? "°F" : "°C";
     property <angle> spin;
+    // Speed shown by the dial: it gains and loses momentum, like a real fan.
+    property <float> flow;
+    // The ring opens a little while the fan speeds up, and closes while it slows down.
+    property <float> air: root.animated ? 1 + clamp((max(root.cpu-rpm, 0) - root.flow) / 5000, -0.04, 0.04) : 1;
     property <Page> page: start-compact ? Page.compact : Page.home;
     // The alert is on the home page: never leave it covered by another one.
     changed stuck => {
@@ -148,20 +152,22 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable";
     no-frame: compact;
     always-on-top: compact;
-    width: compact ? 292px : 800px;
+    width: compact ? 312px : 800px;
     height: compact ? 72px : 644px;
     forward-focus: keys;
 
     // 25 frames per second are enough for a slow spin and cost little. The opening is faster and short.
     Timer {
         interval: root.opening < 3 ? 16ms : 40ms;
-        running: root.animated && root.shown && (root.opening < 3 || (root.page == Page.home && root.cpu-rpm > 0));
+        running: root.animated && root.shown && (root.opening < 3 || (root.page == Page.home && (root.cpu-rpm > 0 || root.flow > 20)));
         triggered => {
-            root.spin = mod(root.spin + (root.opening < 3 ? 1.7deg : 1.6deg * root.cpu-rpm / 1700), 360deg);
+            // Leaves the opening fast and settles at the speed of the fan in about two seconds.
+            root.flow = root.opening < 3 ? 6000 : root.flow + (max(root.cpu-rpm, 0) - root.flow) * 0.06;
+            root.spin = mod(root.spin + (root.opening < 3 ? 1.7deg : 1deg * root.flow / 1700), 360deg);
         }
     }
     Timer {
-        interval: root.opening == 0 ? 80ms : root.opening == 1 ? 1200ms : 760ms;
+        interval: root.opening == 0 ? 40ms : root.opening == 1 ? 700ms : 500ms;
         running: root.opening < 3;
         triggered => { root.opening += 1; }
     }
@@ -169,16 +175,17 @@ export component MainWindow inherits Window {
     keys := FocusScope {
     focus-on-tab-navigation: false;
     capture-key-pressed(e) => {
-        // Any key skips the opening.
-        if (root.opening < 3) {
-            root.opening = 3;
-            return accept;
-        }
+        // Any key skips the opening, and still does what it does.
+        if (root.opening < 3) { root.opening = 3; }
         reject
     }
     key-pressed(e) => {
         if (e.text == Key.Escape && root.page != Page.home) {
-            root.page = Page.home;
+            if (root.page == Page.games && games.adding) {
+                games.adding = false;
+            } else {
+                root.page = root.page == Page.about ? Page.settings : Page.home;
+            }
             return accept;
         }
         reject
@@ -242,10 +249,9 @@ export component MainWindow inherits Window {
         if root.stuck: Rectangle {
             property <bool> arrived;
             init => { self.arrived = true; }
-            height: arrived ? 160px : 0px;
+            height: 160px;
             opacity: arrived ? 1 : 0;
-            clip: true;
-            animate height, opacity { duration: Motion.slow; easing: ease-out; }
+            animate opacity { duration: Motion.fast; easing: ease-out; }
             border-radius: 20px;
             background: Theme.alert-page;
             accessible-role: text;
@@ -273,8 +279,8 @@ export component MainWindow inherits Window {
                     width: p.size * 2px;
                     height: self.width;
                     border-radius: self.width / 2;
-                    x: parent.width / 2 + p.radius * 1px * cos(self.a) - self.width / 2;
-                    y: parent.height / 2 + p.radius * 1px * sin(self.a) - self.height / 2;
+                    x: parent.width / 2 + p.radius * root.air * 1px * cos(self.a) - self.width / 2;
+                    y: parent.height / 2 + p.radius * root.air * 1px * sin(self.a) - self.height / 2;
                     background: (p.lit ? root.lit-color : root.stuck ? Theme.alert : Theme.dot).with-alpha(p.strength);
                 }
                 VerticalLayout {
@@ -291,7 +297,7 @@ export component MainWindow inherits Window {
                 Card {
                     height: 151px;
                     opacity: root.opening < 2 ? 0 : 1;
-                    animate opacity { delay: Motion.on ? 160ms : 0ms; duration: Motion.slow; }
+                    animate opacity { delay: 0ms; duration: Motion.slow; }
                     VerticalLayout {
                         padding: 20px;
                         alignment: space-between;
@@ -311,7 +317,7 @@ export component MainWindow inherits Window {
                 Card {
                     height: 151px;
                     opacity: root.opening < 2 ? 0 : 1;
-                    animate opacity { delay: Motion.on ? 260ms : 0ms; duration: Motion.slow; }
+                    animate opacity { delay: Motion.on ? 60ms : 0ms; duration: Motion.slow; }
                     accessible-role: image;
                     accessible-label: Lang.t("CPU fan over the last 10 minutes. Now: ", "Ventoinha da CPU nos últimos 10 minutos. Agora: ", "Ventilador de la CPU en los últimos 10 minutos. Ahora: ") + root.cpu-speed;
                     VerticalLayout {
@@ -347,7 +353,7 @@ export component MainWindow inherits Window {
         if !root.stuck: Card {
             height: 160px;
             opacity: root.opening < 2 ? 0 : 1;
-            animate opacity { delay: Motion.on ? 360ms : 0ms; duration: Motion.slow; }
+            animate opacity { delay: Motion.on ? 120ms : 0ms; duration: Motion.slow; }
             accessible-role: image;
             accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
             Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
@@ -377,7 +383,7 @@ export component MainWindow inherits Window {
                 width: root.opening < 2 ? 0px : 684px;
                 height: 92px;
                 clip: true;
-                animate width { delay: Motion.on ? 420ms : 0ms; duration: Motion.on ? 900ms : 0ms; easing: ease-in-out; }
+                animate width { delay: Motion.on ? 120ms : 0ms; duration: Motion.on ? 560ms : 0ms; easing: ease-in-out; }
                 Path {
                     x: 0; y: 4px;
                     width: 680px; height: 84px;
@@ -426,7 +432,6 @@ export component MainWindow inherits Window {
             Button { text: Lang.t("Games", "Jogos", "Juegos"); reachable: root.page == Page.home; activated => { root.page = Page.games; } }
             Button { text: Lang.t("Summary", "Resumo", "Resumen"); reachable: root.page == Page.home; activated => { root.page = Page.summary; } }
             Button { text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
-            Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.home; activated => { root.page = Page.about; } }
         }
     }
 
@@ -460,12 +465,12 @@ export component MainWindow inherits Window {
         color-name(c) => { root.color-name(c) }
     }
 
-    GamesPage {
+    games := GamesPage {
         active: root.page == Page.games;
         games: root.games;
         programs: root.open-programs;
         power: root.power;
-        back => { root.page = Page.home; }
+        back => { if (self.adding) { self.adding = false; } else { root.page = Page.home; } }
         power-clicked(i) => { root.power-clicked(i); }
         programs-wanted => { root.programs-wanted(); }
         added(i) => { root.game-added(i); }
@@ -475,29 +480,18 @@ export component MainWindow inherits Window {
         light-clicked(i, l) => { root.game-light-clicked(i, l); }
     }
 
-    Rectangle {
-        property <bool> active: root.page == Page.summary;
-        x: active || !Motion.on ? 0px : 32px;
-        opacity: active ? 1 : 0;
-        visible: self.opacity > 0;
-        background: Theme.page;
-        animate x { duration: Motion.medium; easing: ease-out-quint; }
-        animate opacity { duration: Motion.medium; easing: ease-out; }
-        TouchArea { enabled: parent.active; }
+    Sheet {
+        active: root.page == Page.summary;
+        title: Lang.t("Last 24 hours", "Últimas 24 horas", "Últimas 24 horas");
+        back => { root.page = Page.home; }
         VerticalLayout {
+            y: 88px;
+            height: parent.height - 88px;
             padding: 22px;
+            padding-top: 0px;
             padding-bottom: 14px;
             spacing: 14px;
             alignment: start;
-            HorizontalLayout {
-                height: 52px;
-                spacing: 16px;
-                VerticalLayout {
-                    alignment: center;
-                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.summary; activated => { root.page = Page.home; } }
-                }
-                Label { text: Lang.t("Last 24 hours", "Últimas 24 horas", "Últimas 24 horas"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
-            }
             HorizontalLayout {
                 height: 196px;
                 spacing: 14px;
@@ -517,7 +511,7 @@ export component MainWindow inherits Window {
                         alignment: space-between;
                         HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU average", "Média do processador", "Media del procesador"); color: Theme.muted; } Label { text: root.average; } }
                         HorizontalLayout { alignment: space-between; Label { text: Lang.t("Graphics card, highest", "Máxima da placa de vídeo", "Máxima de la gráfica"); color: Theme.muted; } Label { text: root.gpu-top; } }
-                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU fan, fastest", "Maior rotação da CPU", "Velocidad máxima (CPU)"); color: Theme.muted; } Label { text: root.fan-top; } }
+                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU fan, fastest", "Maior rotação da ventoinha", "Ventilador, máxima"); color: Theme.muted; } Label { text: root.fan-top; } }
                         HorizontalLayout { alignment: space-between; Label { text: Lang.t("Time recorded", "Tempo gravado", "Tiempo registrado"); color: Theme.muted; } Label { text: root.measured-time; } }
                     }
                 }
@@ -540,7 +534,7 @@ export component MainWindow inherits Window {
                                 height: 6px;
                                 border-radius: 3px;
                                 background: i == 3 ? Theme.gold-mark : Theme.dot;
-                                animate width { duration: Motion.on ? 620ms : 0ms; easing: ease-out-quint; }
+                                animate width { duration: Motion.slow; easing: ease-out-quint; }
                             }
                         }
                         Label { width: 84px; text: range.time; horizontal-alignment: right; vertical-alignment: center; }
@@ -555,7 +549,7 @@ export component MainWindow inherits Window {
                         horizontal-stretch: 1;
                         spacing: 4px;
                         Label { text: Lang.t("History", "Histórico", "Historial"); font-weight: 600; }
-                        Label { text: Lang.t("The tray records the readings in a file that opens in Excel.", "A bandeja grava as leituras em um arquivo que abre no Excel.", "La bandeja guarda las lecturas en un archivo que se abre en Excel."); color: Theme.muted; }
+                        Label { text: Lang.t("FanSentry saves the readings in a file that opens in Excel.", "O FanSentry grava as leituras em um arquivo que abre no Excel.", "FanSentry guarda las lecturas en un archivo que se abre en Excel."); color: Theme.muted; }
                     }
                     VerticalLayout {
                         alignment: center;
@@ -566,33 +560,29 @@ export component MainWindow inherits Window {
         }
     }
 
-    Rectangle {
-        property <bool> active: root.page == Page.settings;
-        x: active || !Motion.on ? 0px : 32px;
-        opacity: active ? 1 : 0;
-        visible: self.opacity > 0;
-        background: Theme.page;
-        animate x { duration: Motion.medium; easing: ease-out-quint; }
-        animate opacity { duration: Motion.medium; easing: ease-out; }
-        TouchArea { enabled: parent.active; }
+    Sheet {
+        active: root.page == Page.settings;
+        title: Lang.t("Settings", "Configurações", "Configuración");
+        back => { root.page = Page.home; }
+        HorizontalLayout {
+            x: parent.width - self.width - 22px;
+            y: 31px;
+            width: self.preferred-width;
+            height: 34px;
+            Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.settings; activated => { root.page = Page.about; } }
+        }
         VerticalLayout {
+            y: 88px;
+            height: parent.height - 88px;
             padding: 22px;
+            padding-top: 0px;
             padding-bottom: 14px;
             spacing: 14px;
             alignment: start;
             HorizontalLayout {
-                height: 52px;
-                spacing: 16px;
-                VerticalLayout {
-                    alignment: center;
-                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.settings; activated => { root.page = Page.home; } }
-                }
-                Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
-            }
-            HorizontalLayout {
                 spacing: 14px;
             Card {
-                horizontal-stretch: 1;
+                width: 371px;
                 VerticalLayout {
                     padding: 20px;
                     spacing: 14px;
@@ -606,7 +596,7 @@ export component MainWindow inherits Window {
                 }
             }
                 Card {
-                    horizontal-stretch: 1;
+                    width: 371px;
                     VerticalLayout {
                         padding: 20px;
                         spacing: 14px;
@@ -622,11 +612,11 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 spacing: 14px;
                 Card {
-                    horizontal-stretch: 1;
+                    width: 371px;
                     VerticalLayout {
                         padding: 20px;
                         spacing: 14px;
-                        Label { text: Lang.t("Colors", "Cores", "Colores"); font-weight: 600; }
+                        Label { text: Lang.t("Appearance", "Aparência", "Apariencia"); font-weight: 600; }
                         HorizontalLayout {
                             alignment: start;
                             Choice { options: [Lang.t("Automatic", "Automático", "Automático"), Lang.t("Light", "Claro", "Claro"), Lang.t("Dark", "Escuro", "Oscuro")]; current: root.theme; cell: 96px; reachable: root.page == Page.settings; chosen(i) => { root.theme-clicked(i); } }
@@ -634,11 +624,11 @@ export component MainWindow inherits Window {
                     }
                 }
                 Card {
-                    horizontal-stretch: 1;
+                    width: 371px;
                     VerticalLayout {
                         padding: 20px;
                         spacing: 14px;
-                        Label { text: Lang.t("Show the temperature in gold from", "Temperatura em dourado a partir de", "Temperatura en dorado a partir de"); font-weight: 600; }
+                        Label { text: Lang.t("Highlight heat from", "Destacar calor a partir de", "Resaltar el calor desde"); font-weight: 600; }
                         HorizontalLayout {
                             alignment: start;
                             Choice { options: root.heat-options; current: root.heat; cell: 74px; reachable: root.page == Page.settings; chosen(i) => { root.heat-clicked(i); } }
@@ -650,15 +640,10 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding: 20px;
                     spacing: 20px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        Label { text: Lang.t("Temperature in the tray icon", "Temperatura no ícone da bandeja", "Temperatura en el icono de la bandeja"); font-weight: 600; }
-                        Label { text: Lang.t("Shows the CPU number near the clock.", "Mostra o número do processador perto do relógio.", "Muestra el número del procesador cerca del reloj."); color: Theme.muted; }
-                    }
+                    Label { text: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
                     VerticalLayout {
                         alignment: center;
-                        Toggle { label: Lang.t("Temperature in the tray icon", "Temperatura no ícone da bandeja", "Temperatura en el icono de la bandeja"); on: root.tray-number; reachable: root.page == Page.settings; toggled => { root.tray-number-clicked(); } }
+                        Toggle { label: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); on: root.tray-number; reachable: root.page == Page.settings; toggled => { root.tray-number-clicked(); } }
                     }
                 }
             }
@@ -671,7 +656,7 @@ export component MainWindow inherits Window {
                         spacing: 4px;
                         Label { text: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); font-weight: 600; }
                         Label {
-                            text: root.startup-refused ? Lang.t("Windows did not accept the change.", "O Windows não aceitou a mudança.", "Windows no aceptó el cambio.") : root.startup == 0 ? Lang.t("Available after installing FanSentry.", "Disponível depois de instalar o FanSentry.", "Disponible después de instalar FanSentry.") : Lang.t("The tray opens when you sign in.", "A bandeja abre quando você entra na sua conta.", "La bandeja se abre cuando inicias sesión.");
+                            text: root.startup-refused ? Lang.t("Windows did not accept the change.", "O Windows não aceitou a mudança.", "Windows no aceptó el cambio.") : root.startup == 0 ? Lang.t("Available after installing FanSentry.", "Disponível depois de instalar o FanSentry.", "Disponible después de instalar FanSentry.") : Lang.t("Keeps watching the fans, near the clock.", "Fica vigiando as ventoinhas, perto do relógio.", "Vigila los ventiladores, cerca del reloj.");
                             color: Theme.muted;
                         }
                     }
@@ -689,27 +674,16 @@ export component MainWindow inherits Window {
         }
     }
 
-    Rectangle {
-        property <bool> active: root.page == Page.about;
-        x: active || !Motion.on ? 0px : 32px;
-        opacity: active ? 1 : 0;
-        visible: self.opacity > 0;
-        background: Theme.page;
-        animate x { duration: Motion.medium; easing: ease-out-quint; }
-        animate opacity { duration: Motion.medium; easing: ease-out; }
-        TouchArea { enabled: parent.active; }
+    Sheet {
+        active: root.page == Page.about;
+        title: Lang.t("About", "Sobre", "Acerca de");
+        back => { root.page = Page.settings; }
         VerticalLayout {
+            y: 88px;
+            height: parent.height - 88px;
             padding: 22px;
+            padding-top: 0px;
             spacing: 14px;
-            HorizontalLayout {
-                height: 52px;
-                spacing: 16px;
-                VerticalLayout {
-                    alignment: center;
-                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.about; activated => { root.page = Page.home; } }
-                }
-                Label { text: Lang.t("About", "Sobre", "Acerca de"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
-            }
             VerticalLayout {
                 vertical-stretch: 1;
                 alignment: center;
@@ -777,13 +751,13 @@ export component MainWindow inherits Window {
         property <length> center-y: leaving ? 246px : 322px;
         property <length> logo: leaving ? 26px : 190px;
         property <float> strength: root.opening == 0 ? 0 : 1;
-        animate reach { duration: leaving ? 680ms : 1000ms; easing: leaving ? ease-in-out : ease-out-quint; }
-        animate center-x, center-y, logo { duration: 680ms; easing: ease-in-out; }
-        animate strength { duration: 500ms; }
+        animate reach { duration: leaving ? 460ms : 640ms; easing: leaving ? ease-in-out : ease-out-quint; }
+        animate center-x, center-y, logo { duration: 460ms; easing: ease-in-out; }
+        animate strength { duration: 300ms; }
         Rectangle {
             background: Theme.page;
             opacity: parent.leaving ? 0 : 1;
-            animate opacity { delay: 320ms; duration: 400ms; }
+            animate opacity { delay: 160ms; duration: 300ms; }
         }
         for p in root.dots: Rectangle {
             property <angle> a: p.degrees * 1deg + root.spin;
@@ -800,7 +774,7 @@ export component MainWindow inherits Window {
             height: logo;
             x: parent.leaving ? 22px : (parent.width - self.width) / 2;
             y: parent.leaving ? 35px : (parent.height - self.height) / 2;
-            animate x, y { duration: 680ms; easing: ease-in-out; }
+            animate x, y { duration: 460ms; easing: ease-in-out; }
         }
         TouchArea { clicked => { root.opening = 3; } }
     }

@@ -7,13 +7,12 @@ on:
 permissions: {}
 
 jobs:
-  publish:
+  # Tests and libraries run here, without any right to publish or attest.
+  build:
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     defaults:
       run:
         shell: pwsh
@@ -35,7 +34,7 @@ jobs:
       - name: Build the package
         run: |
           $ErrorActionPreference = 'Stop'
-          $folder = "dist/FanSentry-$env:VERSION"
+          $folder = "package/FanSentry-$env:VERSION"
           New-Item -ItemType Directory $folder | Out-Null
           Copy-Item target/release/fansentry-tray.exe, target/release/fansentry.exe, install.ps1, LICENSE, README.md, README.pt-BR.md $folder
           node .github/licenses.mjs "$folder/THIRD-PARTY-LICENSES.txt"
@@ -43,8 +42,36 @@ jobs:
           & "$folder/fansentry.exe" status --simulate load
           if ($LASTEXITCODE) { throw 'the executable did not run' }
           $zip = "FanSentry-$env:VERSION-windows-x64.zip"
+          New-Item -ItemType Directory dist | Out-Null
           Compress-Archive $folder "dist/$zip"
           "$((Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist/*.*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Only for the release notes. Nothing from the repository runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
@@ -52,5 +79,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip) dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "FanSentry $env:VERSION" --notes-file .github/release-notes.md
+          gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip) dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "FanSentry $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file .github/release-notes.md
           if ($LASTEXITCODE) { throw 'release' }

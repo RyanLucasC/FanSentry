@@ -7,13 +7,13 @@ Windows only allows administrators to read the fans. So the main risk is not the
 | Risk | Protection |
 |---|---|
 | Sending a command to the fans by mistake | The code only knows 8 readings. The control commands do not exist in it |
-| Damaging the keyboard light | Nothing is sent until you turn it on. Only temporary colors exist in the code: no command that saves to the controller, resets it or changes its firmware. The device must match by maker, model, usage and report sizes. After three failures it stops |
+| Damaging the keyboard light | Off by default. Only temporary colors exist in the code: no command that saves to the controller, resets it or changes its firmware. The device must match by maker, model, usage and report sizes. After three failures it stops, and there are at least 30 seconds between attempts after a failure |
 | Forged keyboard description in `ProgramData` | Any user can add files to that folder. FanSentry only reads a real file, not a link, that belongs to Windows or to the administrators. It can only choose one of the fixed zone sets in the code, and has a size limit. Without four known zones, nothing is sent |
-| Another program changing the saved settings | Any program of the same user can write them, so they are read with size limits and in a strict format, including the keyboard themes. Nothing saved is opened or run |
-| Anti-cheat of games | FanSentry only asks Windows which program is in front. It does not open, read or change the game |
+| Another program changing the saved settings | Any program of the same user can write them, so they are read with size limits and in a strict format, including the keyboard themes. Nothing saved is opened or run. Such a program could turn the keyboard light on or change its colors, and nothing more |
+| Anti-cheat of games | FanSentry asks Windows which program is in front, which ones are running and the path of each. It never reads the memory of a game or changes it. The name shown in Games comes from the `.exe` file, when you add it |
 | Swapping the `.exe` for another one | Installed in `Program Files` (`install.ps1`). While it runs, the file is locked against swapping |
 | Fake library next to the program | Libraries are only loaded from `System32` |
-| Link that redirects the history file | Junctions and symlinks are refused, and the folder is held while the file is open |
+| Link that redirects the history file | The FanSentry folder and the file must not be links, and the folder is held while the file is open |
 | Tampered or huge history | At most the last 3 MB of each file are read, row by row, and invalid rows are ignored. The file is limited to 3 MB, plus one previous file |
 | Opening the history folder as administrator | Opened through Windows Explorer, with a full path |
 | Opening with Windows without a prompt | Off by default. Only the copy in `Program Files` can turn it on, through a scheduled task that only administrators can change |
@@ -27,7 +27,8 @@ Windows only allows administrators to read the fans. So the main risk is not the
 
 - The executable is not digitally signed: Windows may show "Unknown publisher".
 - The window also runs as administrator. Ideally only the reader would.
-- The installer runs from the folder you extracted. Download it only from this repository.
+- The installer runs from the folder you extracted. Download it only from this repository. A malicious program already running as your user could swap the files before you confirm the administrator prompt. Only a signed executable solves this.
+- A program of the same user can hold the name FanSentry uses to know it is already open, and so keep it from opening.
 - A malicious program that is already administrator can do anything, including fooling FanSentry.
 - If the firmware reports numbers that are wrong but possible, FanSentry cannot tell.
 - The alert is only an alert. The laptop still depends on Dell's own heat protection.
