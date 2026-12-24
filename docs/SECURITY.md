@@ -12,6 +12,8 @@ Windows only allows administrators to read the fans. So the main risk is not the
 | Link that redirects the history file | Junctions and symlinks are refused, and the folder is held while the file is open |
 | Tampered or huge history | Only the last 128 KB are read and invalid rows are ignored. The file is limited to 2 MB, plus one previous file |
 | Opening the history folder as administrator | Opened through Windows Explorer, with a full path |
+| Opening with Windows without a prompt | Off by default. Only the copy in `Program Files` can turn it on, through a scheduled task that only administrators can change |
+| Opening the download page | Done by the Windows desktop, as the regular user. FanSentry itself makes no connection |
 | Hooks from other programs | Legacy Windows extension points are disabled in the process |
 | Memory flaw | Rust, with CFG, CET, ASLR and DEP. `unsafe` only in calls to Windows |
 | Dell's interface frozen | 5 s limit per call; new attempts are spaced further and further apart |

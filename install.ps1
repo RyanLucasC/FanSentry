@@ -25,6 +25,8 @@ function Write-Check($name, $ok, $extra) { Write-Note ("{0}  {1}  {2}" -f $(if (
 Get-Process fansentry-tray, fansentry -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 1
 if ($Remove) {
+    # The task that opens the tray at sign-in, if it was turned on in Settings.
+    Get-ScheduledTask -TaskName FanSentry -TaskPath '\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
     foreach ($f in $tray, (Join-Path $target 'fansentry.exe'), $shortcut) { if (Test-Path $f) { Remove-Item $f } }
     if ((Test-Path $target) -and -not (Get-ChildItem $target)) { Remove-Item $target }
     Write-Host 'FanSentry removed.'; Start-Sleep 3; return

@@ -43,6 +43,18 @@ pub struct Actions {
     pub save_language: fn(Language),
     pub save_unit: fn(Unit),
     pub open_history: fn(),
+    pub open_releases: fn(),
+    /// Returns whether Windows accepted.
+    pub set_startup: fn(bool) -> bool,
+}
+
+/// Does the tray open when the user signs in?
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Startup {
+    /// Not the installed copy, or Windows did not answer.
+    Unavailable,
+    Off,
+    On,
 }
 
 /// Opens the window and only returns when it closes. `history` is the file the tray records.
@@ -52,6 +64,7 @@ pub fn open(
     timestamp: fn() -> String,
     simulated: bool,
     model: Option<String>,
+    startup: Startup,
     actions: Actions,
 ) -> Result<(), PlatformError> {
     let window = MainWindow::new()?;
@@ -104,6 +117,21 @@ pub fn open(
         }
     });
     window.on_history_clicked(actions.open_history);
+    window.on_releases_clicked(actions.open_releases);
+    window.set_startup(startup as i32);
+    window.on_startup_clicked({
+        let weak = window.as_weak();
+        move |on| {
+            let accepted = (actions.set_startup)(on);
+            if let Some(window) = weak.upgrade() {
+                window.set_startup_refused(!accepted);
+                if accepted {
+                    let new = if on { Startup::On } else { Startup::Off };
+                    window.set_startup(new as i32);
+                }
+            }
+        }
+    });
     let mut shown = Snapshot::initial();
     let mut has_icon = false;
     let mut watchdog = Watchdog::default();

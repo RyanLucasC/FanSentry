@@ -174,6 +174,11 @@ export component MainWindow inherits Window {
     callback language-clicked(int);
     callback unit-clicked(int);
     callback history-clicked();
+    callback releases-clicked();
+    // 0: not available; 1: off; 2: on.
+    in-out property <int> startup;
+    in property <bool> startup-refused;
+    callback startup-clicked(bool);
     property <string> unit-symbol: unit == 1 ? "°F" : "°C";
     property <angle> spin;
     property <Page> page: Page.home;
@@ -417,16 +422,25 @@ export component MainWindow inherits Window {
                 }
             }
             Card {
-                VerticalLayout {
+                HorizontalLayout {
                     padding: 20px;
-                    spacing: 4px;
-                    Label {
-                        text: root.simulated ? Lang.t("Simulated laptop", "Notebook simulado", "Portátil simulado") : root.model != "" ? root.model : Lang.t("Model not reported", "Modelo não informado", "Modelo no informado");
-                        font-weight: 600;
+                    spacing: 20px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Label { text: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); font-weight: 600; }
+                        Label {
+                            text: root.startup-refused ? Lang.t("Windows did not accept the change.", "O Windows não aceitou a mudança.", "Windows no aceptó el cambio.") : root.startup == 0 ? Lang.t("Available after installing FanSentry.", "Disponível depois de instalar o FanSentry.", "Disponible después de instalar FanSentry.") : Lang.t("The tray opens when you sign in.", "A bandeja abre quando você entra na sua conta.", "La bandeja se abre cuando inicias sesión.");
+                            color: Theme.muted;
+                        }
                     }
-                    Label {
-                        text: root.simulated ? Lang.t("The numbers are made up.", "Os números são inventados.", "Los números son inventados.") : root.measured ? Lang.t("Tested on this model.", "Testado neste modelo.", "Probado en este modelo.") : Lang.t("Not tested on this model yet. Compare the numbers with Alienware Command Center.", "Ainda não testado neste modelo. Compare os números com o Alienware Command Center.", "Aún no probado en este modelo. Compara los números con Alienware Command Center.");
-                        color: Theme.muted;
+                    if root.startup != 0: VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Button { text: Lang.t("Off", "Desligado", "Desactivado"); selected: root.startup == 1; activated => { root.startup-clicked(false); } }
+                            Button { text: Lang.t("On", "Ligado", "Activado"); selected: root.startup == 2; activated => { root.startup-clicked(true); } }
+                        }
                     }
                 }
             }
@@ -452,8 +466,12 @@ export component MainWindow inherits Window {
             HorizontalLayout { alignment: center; Mark { } }
             Label { text: "FanSentry " + root.version; font-size: 28px; font-weight: 350; horizontal-alignment: center; }
             Label { text: Lang.t("Temperature and fan monitor for Dell G and Alienware.\nTested on the Dell G15 5515. Unofficial project. MIT license.", "Monitor de temperatura e ventoinhas para Dell G e Alienware.\nTestado no Dell G15 5515. Projeto não oficial. Licença MIT.", "Monitor de temperatura y ventiladores para Dell G y Alienware.\nProbado en el Dell G15 5515. Proyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
+            Label {
+                text: root.simulated ? Lang.t("Simulated laptop, with made-up numbers.", "Notebook simulado, com números inventados.", "Portátil simulado, con números inventados.") : root.model == "" ? Lang.t("This laptop did not report its model.", "Este notebook não informou o modelo.", "Este portátil no informó su modelo.") : root.measured ? Lang.t("Your laptop: ", "Seu notebook: ", "Tu portátil: ") + root.model + "." : Lang.t("Not tested yet on your laptop: ", "Ainda não testado no seu notebook: ", "Aún no probado en tu portátil: ") + root.model + ".";
+                horizontal-alignment: center;
+            }
             HorizontalLayout { alignment: center; AboutSlint { width: 220px; height: 130px; } }
-            HorizontalLayout { alignment: center; Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } } }
+            HorizontalLayout { alignment: center; spacing: 10px; Button { text: Lang.t("See new versions", "Ver versões novas", "Ver versiones nuevas"); activated => { root.releases-clicked(); } } Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } } }
         }
     }
 }

@@ -74,7 +74,7 @@ Have one of them? Run this in a PowerShell window opened as administrator and se
 
 3. Accept the administrator prompt. The program is not digitally signed, so Windows may show "Unknown publisher".
 
-The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut, runs a test and leaves the tray open. FanSentry does not start with Windows.
+The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut, runs a test and leaves the tray open. FanSentry does not start with Windows by itself: since version 0.4.0, you can turn that on in Settings.
 
 To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com):
 

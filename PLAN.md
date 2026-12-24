@@ -120,6 +120,8 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Animations paused while the window is minimized (0 ms of CPU in 5 s)
 - [x] English, Brazilian Portuguese and Spanish, following Windows, with a choice in Settings
 - [x] Settings: language, °C or °F, history folder and detected model
+- [x] Open with Windows, off by default (the task was only checked by Windows without creating it; turning it on in the installed copy is missing)
+- [x] Stress: 60 s of full CPU on the real laptop (91 °C at most, 4,000 RPM, no false alarm) and 1,632 setting changes in a minute with no memory growth
 - [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
 
