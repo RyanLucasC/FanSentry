@@ -18,25 +18,37 @@
 
 ![FanSentry window with simulated data](docs/screenshots/window.png)
 
+## Why it exists
+
+Dell's official program for these laptops, Alienware Command Center, does a lot. For someone who only wants to follow temperature and fans, it is heavy. FanSentry does that part and stays out of the way.
+
+| In the background | FanSentry | Alienware Command Center |
+|---|---|---|
+| Memory | **4 MB** | at least 340 MB |
+| Disk space | **16 MB** | 1.1 GB |
+
+Measured on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry stayed at 4 MB and Command Center went from 343 to 956 MB. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also controls the fans and thermal profiles.
+
 ## What it does
 
-- Shows the temperature and fan speed of the CPU and the graphics card.
-- Stays in the Windows tray. The window only opens when you click the icon.
-- Tells you when something needs attention, and stays quiet the rest of the time.
-- Keeps a size-limited CSV history that opens in Excel.
-- Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and you can change it in Settings.
-- Sums up the last 24 hours: highest and average temperature, and time spent in each range.
-- Fills the screen with the button in the corner or F11.
-- Has a compact window that stays on top, for games in a window or borderless.
-- Can show the temperature in the tray icon and turn it gold when the CPU is too hot, with no notification to interrupt a game.
-- Shows how much of the CPU, graphics card and memory is in use, also in the compact window. It is read only while the window is open and not minimized, and is not saved in the history.
-- Colors the laptop keyboard by zone, with a color wheel, twelve ready colors, RGB values and brightness. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
-- Has seven keyboard effects: fixed, breathing, blink, two colors, color cycle, rainbow across the zones and CPU heat. There are three speeds, never faster than one change per second.
-- Turns the keyboard lights off in one click, dims them or turns them off on battery, and saves up to four themes with a name.
-- Switches the keyboard light, the Windows power mode and the compact window when a game you chose opens, and puts them back afterwards.
-- Shows temperatures in °C or °F, in light or dark colors.
+- **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel.
+- **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
+- **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
+- **Games:** changes the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards.
+- **Out of the way:** lives near the clock, with a compact window for games and full screen with F11.
+- **PC usage:** CPU, graphics card and memory, read only while the window is open.
+- **Three languages:** English, Brazilian Portuguese and Spanish.
 
 FanSentry **never controls the fans**: it does not change fan speed, thermal profile or G-Mode. It only changes the keyboard light and the Windows power mode, and only if you choose to. It uses no network, collects no data and installs no driver.
+
+## How it was built
+
+1. **Study and plan.** The work started with how Windows reads Dell's sensors, what other programs do and which calls are safe. The result is the [plan](PLAN.md), with safety rules written before the code.
+2. **Simulation first.** A simulated laptop reproduces heat, a stuck fan and sensors that stop answering, so failures can be tested without risk.
+3. **Real laptop.** Sensors, keyboard zones and colors were then checked on the Dell G15 5515.
+4. **Automatic checks.** More than 130 tests run on GitHub Actions on every change. GitHub also builds each download and signs a proof of where it came from.
+
+It is written in Rust, with the window in [Slint](https://slint.dev), using Claude Code as a tool.
 
 ## Before you install
 
@@ -45,7 +57,6 @@ FanSentry **never controls the fans**: it does not change fan speed, thermal pro
 | Laptop | Tested on the **Dell G15 5515**, BIOS 1.32.0. See [other models](#other-models) |
 | System | Windows 11, 64-bit |
 | Permission | Administrator, because Windows only allows this reading that way |
-| Memory | About 32 MB for the tray and 39 MB for the window, measured on the laptop |
 
 FanSentry does not replace the laptop's own heat protection. If it gets too hot, shut it down.
 
