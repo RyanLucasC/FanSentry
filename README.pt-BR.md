@@ -20,8 +20,6 @@
 
 ## O que faz
 
-> O download é a versão 0.3.0. Esta página também descreve a versão 0.4.0, que está no código e ainda não foi publicada: luzes do teclado, jogos, uso do PC, janela compacta e resumo de 24 horas.
-
 - Mostra a temperatura e a rotação do processador e da placa de vídeo.
 - Fica na bandeja do Windows. A janela só abre quando você clica no ícone.
 - Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
@@ -87,12 +85,12 @@ Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o res
 
 3. Aceite o pedido de administrador. O programa não tem assinatura digital, então o Windows pode mostrar "Editor desconhecido".
 
-O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows: desde a versão 0.4.0, você pode ligar isso em Configurações.
+O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows, mas você pode ligar isso em Configurações.
 
 Para conferir se o download saiu mesmo deste repositório, com o [GitHub CLI](https://cli.github.com):
 
 ```powershell
-gh attestation verify FanSentry-0.3.0-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.4.0-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Para remover:
