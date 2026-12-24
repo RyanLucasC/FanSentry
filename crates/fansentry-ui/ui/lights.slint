@@ -1,5 +1,46 @@
 import { Lang, Theme, Motion, Label, Card, Choice, Toggle, Strip, Sheet, Field, Wheel } from "parts.slint";
 
+struct Shortcut { tint: color, name: string }
+
+// A ready color, one click away.
+component Swatch inherits Rectangle {
+    in property <Shortcut> shortcut;
+    in property <bool> current;
+    in property <bool> reachable;
+    callback picked();
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    border-width: focus-area.has-focus || current ? 2px : 0px;
+    border-color: focus-area.has-focus ? Theme.gold-mark : Theme.text;
+    accessible-role: button;
+    accessible-label: shortcut.name;
+    accessible-checkable: true;
+    accessible-checked: current;
+    accessible-action-default => { root.picked(); }
+    Rectangle {
+        width: root.current || touch.has-hover ? 18px : 22px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.shortcut.tint;
+        // White needs an edge on the light theme.
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.2);
+        animate width { duration: Motion.fast; easing: ease-out; }
+    }
+    focus-area := FocusScope {
+        enabled: root.reachable;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { enabled: root.reachable; mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
 export component LightsPage inherits Sheet {
     in property <bool> on;
     in property <int> effect;
@@ -33,6 +74,20 @@ export component LightsPage inherits Sheet {
     }
     // Breathing and fixed use the chosen colors; the other effects make their own.
     property <bool> paintable: on && effect < 2;
+    property <[Shortcut]> shortcuts: [
+        { tint: #ff0000, name: Lang.t("Red", "Vermelho", "Rojo") },
+        { tint: #ff5000, name: Lang.t("Orange", "Laranja", "Naranja") },
+        { tint: #ffc800, name: Lang.t("Yellow", "Amarelo", "Amarillo") },
+        { tint: #00ff00, name: Lang.t("Green", "Verde", "Verde") },
+        { tint: #00ffa0, name: Lang.t("Turquoise", "Turquesa", "Turquesa") },
+        { tint: #00ffff, name: Lang.t("Cyan", "Ciano", "Cian") },
+        { tint: #0080ff, name: Lang.t("Light blue", "Azul-claro", "Azul claro") },
+        { tint: #0000ff, name: Lang.t("Blue", "Azul", "Azul") },
+        { tint: #8000ff, name: Lang.t("Purple", "Roxo", "Morado") },
+        { tint: #ff00ff, name: Lang.t("Magenta", "Magenta", "Magenta") },
+        { tint: #ff4090, name: Lang.t("Pink", "Rosa", "Rosa") },
+        { tint: #ffffff, name: Lang.t("White", "Branco", "Blanco") },
+    ];
     title: Lang.t("Keyboard light", "Luz do teclado", "Luz del teclado");
 
     VerticalLayout {
@@ -134,6 +189,17 @@ export component LightsPage inherits Sheet {
                             current: root.zone + 1;
                             reachable: root.active;
                             chosen(i) => { root.zone = i - 1; }
+                        }
+                        Rectangle {
+                            height: 58px;
+                            for shortcut[i] in root.shortcuts: Swatch {
+                                x: mod(i, 6) * (parent.width - self.width) / 5;
+                                y: floor(i / 6) * 32px;
+                                shortcut: shortcut;
+                                current: root.chosen == shortcut.tint;
+                                reachable: root.active && root.paintable;
+                                picked => { root.painted(root.zone, shortcut.tint); }
+                            }
                         }
                         HorizontalLayout {
                             spacing: 6px;
