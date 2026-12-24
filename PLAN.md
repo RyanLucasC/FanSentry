@@ -184,7 +184,7 @@ English, Brazilian Portuguese and Spanish. The history file and the command name
 - **The first screen answers one question:** is the cooling fine?
 - **A problem comes with an action:** the stuck fan alert says what to do.
 - **One accent color (gold) for the current value and another (red) only for a problem.** No neon, gradient or ornament.
-- **Animations have a purpose:** the dial spins with the fan speed and numbers run up to the new value.
+- **Animations have a purpose:** the opening shows the mark becoming the dial, the dial spins with the fan speed, numbers run up to the new value and pages slide in from the right, away from the back arrow.
 - **Keyboard and screen reader** work on every control.
 
 ## References

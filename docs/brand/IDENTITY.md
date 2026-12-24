@@ -45,6 +45,12 @@ Segoe UI Variable, which comes with Windows 11. The name in the logo is its own 
 
 Cards with a corner of 20, fully round buttons. No shadow, gradient or glass.
 
+**Opening (about 2 s, no text):** the two pieces of the mark arrive one after the other, the dots of the dial spread around them, and then everything flies to its place in the window. A click or any key skips it, and a stuck fan alert ends it at once.
+
+**Controls:** 140 ms for hover and press, 260 ms for pages, choices, the switch and the card that opens, 420 ms for bars and color changes. All of them come from `Motion` in `window.slint`.
+
+**Navigation:** the back arrow is always in the top left corner, and Esc also goes back.
+
 The dial spins with the fan speed and numbers run up to the new value in 0.6 s. Everything stops when the window is minimized, and the Windows option to reduce animations is respected.
 
 ## Text
