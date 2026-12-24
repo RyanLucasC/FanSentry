@@ -25,7 +25,10 @@
 - Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
 - Guarda um histórico em CSV, que abre no Excel, com tamanho limitado.
 - Funciona em português, inglês e espanhol. Segue o idioma do Windows, e você pode trocar em Configurações.
-- Mostra a temperatura em °C ou °F.
+- Resume as últimas 24 horas: temperatura máxima, média e tempo em cada faixa.
+- Tem uma janela compacta que fica por cima, para jogos em janela ou sem borda.
+- Pode mostrar a temperatura no ícone da bandeja e deixar o número dourado quando o processador esquenta demais, sem notificação para atrapalhar o jogo.
+- Mostra a temperatura em °C ou °F, em cores claras ou escuras.
 
 O FanSentry **só lê** o notebook. Ele não muda a rotação, o perfil nem o G-Mode. Não usa internet, não coleta dados e não instala driver.
 

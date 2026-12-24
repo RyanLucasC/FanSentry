@@ -2,6 +2,8 @@ import { AboutSlint, Palette } from "std-widgets.slint";
 
 export struct Dot { radius: float, degrees: float, size: float, lit: bool, strength: float }
 
+export struct Range { name: string, share: float, time: string }
+
 export global Lang {
     in property <int> id;
     pure public function t(en: string, pt: string, es: string) -> string {
@@ -10,7 +12,7 @@ export global Lang {
 }
 
 global Theme {
-    in property <bool> dark: Palette.color-scheme != ColorScheme.light;
+    in property <bool> dark: true;
     out property <color> page: dark ? #121314 : #eeefed;
     out property <color> card: dark ? #1c1d1f : #ffffff;
     out property <color> raised: dark ? #2a2c2f : #e6e7e4;
@@ -46,15 +48,17 @@ component Card inherits Rectangle {
 
 component Button inherits Rectangle {
     in property <string> text;
-    // Draws an arrow instead of the text, which stays for screen readers.
-    in property <bool> back;
+    // Drawing in 14 x 14 instead of the text, which stays for screen readers.
+    in property <string> icon;
+    // How far the drawing leans under the mouse, to where it leads.
+    in property <length> lean;
     // Off for buttons covered by another page, so Tab does not reach them.
     in property <bool> reachable: true;
     callback activated;
     property <float> press: touch.pressed ? 1 : 0;
     animate press { duration: Motion.fast; easing: ease-out; }
-    width: back ? 36px : label.preferred-width + 34px;
-    height: back ? 36px : 34px;
+    width: icon != "" ? 36px : label.preferred-width + 34px;
+    height: icon != "" ? 36px : 34px;
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { root.activated(); }
@@ -67,14 +71,13 @@ component Button inherits Rectangle {
         background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
         animate background, border-color { duration: Motion.fast; }
     }
-    label := Label { text: root.text; visible: !root.back; }
-    if root.back: Path {
-        // The arrow leans to where it leads.
-        x: (parent.width - self.width) / 2 - (touch.has-hover ? 3px : 1px);
-        width: 8px;
+    label := Label { text: root.text; visible: root.icon == ""; }
+    if root.icon != "": Path {
+        x: (parent.width - self.width) / 2 + (touch.has-hover ? root.lean : 0px);
+        width: 14px;
         height: 14px;
-        viewbox-width: 8; viewbox-height: 14;
-        commands: "M7 1L1 7L7 13";
+        viewbox-width: 14; viewbox-height: 14;
+        commands: root.icon;
         stroke: Theme.text;
         stroke-width: 2px;
         animate x { duration: Motion.fast; easing: ease-out; }
@@ -97,25 +100,27 @@ component Choice inherits Rectangle {
     in property <[string]> options;
     in property <int> current;
     in property <length> cell;
+    in property <length> thickness: 30px;
+    in property <length> size: 14px;
     in property <bool> reachable: true;
     callback chosen(int);
     width: options.length * cell + 6px;
-    height: 36px;
-    border-radius: 18px;
+    height: thickness + 6px;
+    border-radius: self.height / 2;
     background: Theme.raised;
     Rectangle {
         x: 3px + root.current * root.cell;
         width: root.cell;
-        height: 30px;
-        border-radius: 15px;
+        height: root.thickness;
+        border-radius: root.thickness / 2;
         background: Theme.text;
         animate x { duration: Motion.medium; easing: ease-in-out; }
     }
     for name[i] in root.options: Rectangle {
         x: 3px + i * root.cell;
         width: root.cell;
-        height: 30px;
-        border-radius: 15px;
+        height: root.thickness;
+        border-radius: root.thickness / 2;
         border-width: focus-area.has-focus ? 2px : 0px;
         border-color: i == root.current ? Theme.gold-mark : Theme.text;
         accessible-role: button;
@@ -125,6 +130,7 @@ component Choice inherits Rectangle {
         accessible-action-default => { root.chosen(i); }
         Label {
             text: name;
+            font-size: root.size;
             color: i == root.current ? Theme.page : touch.has-hover ? Theme.text : Theme.muted;
             animate color { duration: Motion.medium; }
         }
@@ -289,8 +295,11 @@ component Degrees inherits HorizontalLayout {
         text: root.value > 0 ? round(root.displayed) : "–";
         font-size: root.size;
         font-weight: 300;
+        color: root.tint;
+        animate color { duration: Motion.slow; }
     }
     in property <string> unit;
+    in property <color> tint: Theme.text;
     if root.value > 0: VerticalLayout {
         padding-top: root.size * 0.22;
         alignment: start;
@@ -298,7 +307,7 @@ component Degrees inherits HorizontalLayout {
     }
 }
 
-enum Page { home, settings, about }
+enum Page { home, summary, settings, about, compact }
 
 export component MainWindow inherits Window {
     in property <string> window-title: "FanSentry";
@@ -338,6 +347,36 @@ export component MainWindow inherits Window {
     in-out property <int> startup;
     in property <bool> startup-refused;
     callback startup-clicked(bool);
+    in property <bool> dark <=> Theme.dark;
+    // 0: follows Windows; 1: light; 2: dark.
+    in property <int> theme;
+    callback theme-clicked(int);
+    in property <[string]> heat-options;
+    in property <int> heat;
+    callback heat-clicked(int);
+    // The CPU is above the limit chosen for the warning.
+    in property <bool> hot;
+    in property <bool> tray-number;
+    callback tray-number-clicked();
+    // Chart: 0, 10 minutes; 1, one hour; 2, 24 hours.
+    in-out property <int> period;
+    callback period-clicked();
+    // Summary of the last 24 hours.
+    in property <int> top-c;
+    in property <string> top-when;
+    in property <string> average;
+    in property <string> gpu-top;
+    in property <string> fan-top;
+    in property <string> measured-time;
+    in property <[Range]> ranges;
+    out property <bool> compact: page == Page.compact;
+    callback compact-changed(bool);
+    callback compact-dragged(float, float);
+    changed compact => { root.compact-changed(root.compact); }
+    // The Slint badge has its own palette.
+    function match-palette() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    init => { root.match-palette(); }
+    changed dark => { root.match-palette(); }
     property <string> unit-symbol: unit == 1 ? "°F" : "°C";
     property <angle> spin;
     property <Page> page: Page.home;
@@ -355,8 +394,10 @@ export component MainWindow inherits Window {
     title: window-title;
     background: Theme.page;
     default-font-family: "Segoe UI Variable";
-    width: 800px;
-    height: 644px;
+    no-frame: compact;
+    always-on-top: compact;
+    width: compact ? 292px : 800px;
+    height: compact ? 72px : 644px;
     forward-focus: keys;
 
     // 25 frames per second are enough for a slow spin and cost little. The opening is faster and short.
@@ -473,7 +514,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Label { text: Lang.t("CPU", "Processador", "Procesador"); color: Theme.muted; horizontal-alignment: center; }
-                    Degrees { unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
+                    Degrees { tint: root.hot && !root.stuck ? Theme.gold : Theme.text; unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
                     Label { text: root.cpu-speed; color: Theme.muted; horizontal-alignment: center; }
                 }
             }
@@ -538,6 +579,17 @@ export component MainWindow inherits Window {
             accessible-role: image;
             accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
             Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
+            Choice {
+                x: parent.width - self.width - 20px;
+                y: 9px;
+                thickness: 22px;
+                size: 12px;
+                cell: 58px;
+                options: ["10 min", "1 h", "24 h"];
+                current: root.period;
+                reachable: root.page == Page.home;
+                chosen(i) => { root.period = i; root.period-clicked(); }
+            }
             // Scale from 40 to 100 degrees in 84 px. The line arrives in pixels, in 680 x 84.
             for t[i] in root.scale: Rectangle {
                 x: 20px;
@@ -589,16 +641,109 @@ export component MainWindow inherits Window {
                 width: 680px; height: 96px;
                 changed mouse-x => { root.chart-hovered(self.mouse-x / self.width); }
             }
-            Label { x: 56px; y: 136px; text: Lang.t("10 min ago", "10 min atrás", "hace 10 min"); font-size: 11px; color: Theme.faint; }
+            Label { x: 56px; y: 136px; text: root.period == 0 ? Lang.t("10 min ago", "10 min atrás", "hace 10 min") : root.period == 1 ? Lang.t("1 h ago", "1 h atrás", "hace 1 h") : Lang.t("24 h ago", "24 h atrás", "hace 24 h"); font-size: 11px; color: Theme.faint; }
             Label { x: parent.width - self.width - 20px; y: 136px; text: Lang.t("now", "agora", "ahora"); font-size: 11px; color: Theme.faint; }
         }
 
         HorizontalLayout {
             height: 34px;
             spacing: 10px;
-            alignment: end;
+            Button { text: Lang.t("Compact window", "Janela compacta", "Ventana compacta"); reachable: root.page == Page.home; activated => { root.page = Page.compact; } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: Lang.t("Summary", "Resumo", "Resumen"); reachable: root.page == Page.home; activated => { root.page = Page.summary; } }
             Button { text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
             Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.home; activated => { root.page = Page.about; } }
+        }
+    }
+
+    Rectangle {
+        property <bool> active: root.page == Page.summary;
+        x: active || !Motion.on ? 0px : 32px;
+        opacity: active ? 1 : 0;
+        visible: self.opacity > 0;
+        background: Theme.page;
+        animate x { duration: Motion.medium; easing: ease-out-quint; }
+        animate opacity { duration: Motion.medium; easing: ease-out; }
+        TouchArea { enabled: parent.active; }
+        VerticalLayout {
+            padding: 22px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            alignment: start;
+            HorizontalLayout {
+                height: 52px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.summary; activated => { root.page = Page.home; } }
+                }
+                Label { text: Lang.t("Last 24 hours", "Últimas 24 horas", "Últimas 24 horas"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                height: 196px;
+                spacing: 14px;
+                Card {
+                    width: 392px;
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: Lang.t("Highest CPU temperature", "Máxima do processador", "Máxima del procesador"); color: Theme.muted; horizontal-alignment: center; }
+                        Degrees { unit: root.unit-symbol; value: root.top-c; animated: root.animated; size: 72px; }
+                        Label { text: root.top-when; color: Theme.muted; horizontal-alignment: center; }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 24px;
+                        alignment: space-between;
+                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU average", "Média do processador", "Media del procesador"); color: Theme.muted; } Label { text: root.average; } }
+                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("Graphics card, highest", "Máxima da placa de vídeo", "Máxima de la gráfica"); color: Theme.muted; } Label { text: root.gpu-top; } }
+                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU fan, fastest", "Maior rotação da CPU", "Velocidad máxima (CPU)"); color: Theme.muted; } Label { text: root.fan-top; } }
+                        HorizontalLayout { alignment: space-between; Label { text: Lang.t("Time recorded", "Tempo gravado", "Tiempo registrado"); color: Theme.muted; } Label { text: root.measured-time; } }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Label { text: Lang.t("Time at each temperature", "Tempo em cada temperatura", "Tiempo en cada temperatura"); font-weight: 600; }
+                    for range[i] in root.ranges: HorizontalLayout {
+                        height: 20px;
+                        spacing: 16px;
+                        Label { width: 120px; text: range.name; color: Theme.muted; vertical-alignment: center; }
+                        track := Rectangle {
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                x: 0;
+                                // Grows when the page opens.
+                                width: root.page == Page.summary ? max(range.share > 0 ? 6px : 0px, parent.width * range.share) : 0px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: i == 3 ? Theme.gold-mark : Theme.dot;
+                                animate width { duration: Motion.on ? 620ms : 0ms; easing: ease-out-quint; }
+                            }
+                        }
+                        Label { width: 84px; text: range.time; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                }
+            }
+            Card {
+                HorizontalLayout {
+                    padding: 20px;
+                    spacing: 20px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Label { text: Lang.t("History", "Histórico", "Historial"); font-weight: 600; }
+                        Label { text: Lang.t("The tray records the readings in a file that opens in Excel.", "A bandeja grava as leituras em um arquivo que abre no Excel.", "La bandeja guarda las lecturas en un archivo que se abre en Excel."); color: Theme.muted; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); reachable: root.page == Page.summary; activated => { root.history-clicked(); } }
+                    }
+                }
+            }
         }
     }
 
@@ -621,7 +766,7 @@ export component MainWindow inherits Window {
                 spacing: 16px;
                 VerticalLayout {
                     alignment: center;
-                    Button { back: true; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.settings; activated => { root.page = Page.home; } }
+                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.settings; activated => { root.page = Page.home; } }
                 }
                 Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
             }
@@ -655,6 +800,33 @@ export component MainWindow inherits Window {
                     }
                 }
             }
+            HorizontalLayout {
+                spacing: 14px;
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        Label { text: Lang.t("Colors", "Cores", "Colores"); font-weight: 600; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Choice { options: [Lang.t("Automatic", "Automático", "Automático"), Lang.t("Light", "Claro", "Claro"), Lang.t("Dark", "Escuro", "Oscuro")]; current: root.theme; cell: 96px; reachable: root.page == Page.settings; chosen(i) => { root.theme-clicked(i); } }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        Label { text: Lang.t("Show the temperature in gold from", "Temperatura em dourado a partir de", "Temperatura en dorado a partir de"); font-weight: 600; }
+                        HorizontalLayout {
+                            alignment: start;
+                            Choice { options: root.heat-options; current: root.heat; cell: 74px; reachable: root.page == Page.settings; chosen(i) => { root.heat-clicked(i); } }
+                        }
+                    }
+                }
+            }
             Card {
                 HorizontalLayout {
                     padding: 20px;
@@ -662,12 +834,12 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 4px;
-                        Label { text: Lang.t("History", "Histórico", "Historial"); font-weight: 600; }
-                        Label { text: Lang.t("The tray records the readings in a file that opens in Excel.", "A bandeja grava as leituras em um arquivo que abre no Excel.", "La bandeja guarda las lecturas en un archivo que se abre en Excel."); color: Theme.muted; }
+                        Label { text: Lang.t("Temperature in the tray icon", "Temperatura no ícone da bandeja", "Temperatura en el icono de la bandeja"); font-weight: 600; }
+                        Label { text: Lang.t("Shows the CPU number near the clock.", "Mostra o número do processador perto do relógio.", "Muestra el número del procesador cerca del reloj."); color: Theme.muted; }
                     }
                     VerticalLayout {
                         alignment: center;
-                        Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); reachable: root.page == Page.settings; activated => { root.history-clicked(); } }
+                        Toggle { label: Lang.t("Temperature in the tray icon", "Temperatura no ícone da bandeja", "Temperatura en el icono de la bandeja"); on: root.tray-number; reachable: root.page == Page.settings; toggled => { root.tray-number-clicked(); } }
                     }
                 }
             }
@@ -715,7 +887,7 @@ export component MainWindow inherits Window {
                 spacing: 16px;
                 VerticalLayout {
                     alignment: center;
-                    Button { back: true; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.about; activated => { root.page = Page.home; } }
+                    Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.about; activated => { root.page = Page.home; } }
                 }
                 Label { text: Lang.t("About", "Sobre", "Acerca de"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
             }
@@ -733,6 +905,47 @@ export component MainWindow inherits Window {
                 HorizontalLayout { padding-top: 12px; alignment: center; Button { text: Lang.t("See new versions", "Ver versões novas", "Ver versiones nuevas"); reachable: root.page == Page.about; activated => { root.releases-clicked(); } } }
             }
             HorizontalLayout { alignment: center; AboutSlint { width: 220px; height: 130px; } }
+        }
+    }
+
+    // Compact window: small, always on top and moved by dragging any part of it.
+    if root.page == Page.compact: Rectangle {
+        background: Theme.card;
+        drag := TouchArea {
+            mouse-cursor: move;
+            moved => { root.compact-dragged((self.mouse-x - self.pressed-x) / 1px, (self.mouse-y - self.pressed-y) / 1px); }
+            double-clicked => { root.page = Page.home; }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 18px;
+            VerticalLayout {
+                alignment: center;
+                Label { text: "CPU"; color: Theme.muted; font-size: 11px; }
+                Label {
+                    text: root.cpu-c > 0 ? root.cpu-c + " " + root.unit-symbol : "–";
+                    font-size: 24px;
+                    font-weight: 350;
+                    color: root.hot ? Theme.gold : Theme.text;
+                    animate color { duration: Motion.slow; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Label { text: "GPU"; color: Theme.muted; font-size: 11px; }
+                Label { text: root.gpu-c > 0 ? root.gpu-c + " " + root.unit-symbol : "–"; font-size: 24px; font-weight: 350; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label { text: root.cpu-speed; color: Theme.muted; font-size: 12px; }
+                Label { text: root.gpu-speed; color: Theme.muted; font-size: 12px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button { icon: "M5 2H12V9M12 2L2 12"; text: Lang.t("Expand", "Expandir", "Ampliar"); activated => { root.page = Page.home; } }
+            }
         }
     }
 

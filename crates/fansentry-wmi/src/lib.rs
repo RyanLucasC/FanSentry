@@ -2,7 +2,7 @@
 //!
 //! It only accepts [`Query`], the core's closed list of readings.
 
-use fansentry_core::{Language, Query, ReadError, Source, Unit};
+use fansentry_core::{Language, Query, ReadError, Source, Theme, Unit, HEAT_LIMITS};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -343,6 +343,9 @@ fn read_text(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
 const SETTINGS: PCWSTR = w!("Software\\FanSentry");
 const LANGUAGE: PCWSTR = w!("Language");
 const UNIT: PCWSTR = w!("Temperature");
+const THEME: PCWSTR = w!("Theme");
+const HEAT: PCWSTR = w!("HighTemperature");
+const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
 
 /// Language chosen in the window or, if none was, the one Windows uses.
 pub fn load_language() -> Language {
@@ -375,6 +378,36 @@ pub fn load_unit() -> Unit {
 
 pub fn save_unit(unit: Unit) {
     save_text(UNIT, unit.symbol());
+}
+
+/// Colors chosen in the window. Without a choice, follows Windows.
+pub fn load_theme() -> Theme {
+    read_text(HKEY_CURRENT_USER, SETTINGS, THEME)
+        .and_then(|name| Theme::from_name(&name))
+        .unwrap_or(Theme::Auto)
+}
+
+pub fn save_theme(theme: Theme) {
+    save_text(THEME, theme.name());
+}
+
+/// Limit of the high temperature warning, in Celsius. Off unless it is one of those offered.
+pub fn load_heat_limit() -> Option<u8> {
+    let limit = read_text(HKEY_CURRENT_USER, SETTINGS, HEAT)?.parse().ok();
+    HEAT_LIMITS.contains(&limit).then_some(limit)?
+}
+
+pub fn save_heat_limit(limit: Option<u8>) {
+    save_text(HEAT, &limit.map_or("off".into(), |c| c.to_string()));
+}
+
+/// Does the tray icon show the CPU temperature?
+pub fn load_tray_number() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, TRAY_NUMBER).as_deref() == Some("on")
+}
+
+pub fn save_tray_number(on: bool) {
+    save_text(TRAY_NUMBER, if on { "on" } else { "off" });
 }
 
 fn save_text(name: PCWSTR, value: &str) {

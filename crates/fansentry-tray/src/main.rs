@@ -1,6 +1,7 @@
 //! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Read-only.
 #![windows_subsystem = "windows"]
 
+mod number;
 mod startup;
 mod text;
 mod window;
@@ -9,8 +10,9 @@ use fansentry_core::monitor::{self, Connect, Control, Snapshot};
 use fansentry_core::{tr, trf, History, Language, ReadError};
 use fansentry_sim::{Scenario, Simulator};
 use fansentry_wmi::{
-    harden_process, load_language, load_unit, local_timestamp, model, save_language, save_unit,
-    Laptop,
+    harden_process, load_heat_limit, load_language, load_theme, load_tray_number, load_unit,
+    local_timestamp, model, save_heat_limit, save_language, save_theme, save_tray_number,
+    save_unit, Laptop,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -112,6 +114,14 @@ fn main() -> ExitCode {
             open_history: window::open_history,
             open_releases: startup::open_releases,
             set_startup: startup::set,
+            save_theme: if fixed { |_| () } else { save_theme },
+            save_heat_limit: if fixed { |_| () } else { save_heat_limit },
+            save_tray_number: if fixed { |_| () } else { save_tray_number },
+        };
+        let saved = fansentry_ui::Saved {
+            theme: load_theme(),
+            heat_limit: load_heat_limit(),
+            tray_number: load_tray_number(),
         };
         let (model, starts) = match simulate {
             Some(_) => (None, fansentry_ui::Startup::Unavailable),
@@ -124,6 +134,7 @@ fn main() -> ExitCode {
             simulate.is_some(),
             model,
             starts,
+            saved,
             actions,
         ) {
             Ok(()) => ExitCode::SUCCESS,

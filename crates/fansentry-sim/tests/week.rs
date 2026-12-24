@@ -76,7 +76,7 @@ fn one_week_without_false_alarms_or_missed_stuck_fans() {
     let files: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().collect();
     assert_eq!(files.len(), 2);
     for a in files {
-        assert!(a.metadata().unwrap().len() <= 2 * 1024 * 1024);
+        assert!(a.metadata().unwrap().len() <= 3 * 1024 * 1024);
     }
     std::fs::remove_dir_all(&folder).unwrap();
 }

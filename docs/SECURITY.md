@@ -10,7 +10,7 @@ Windows only allows administrators to read the fans. So the main risk is not the
 | Swapping the `.exe` for another one | Installed in `Program Files` (`install.ps1`). While it runs, the file is locked against swapping |
 | Fake library next to the program | Libraries are only loaded from `System32` |
 | Link that redirects the history file | Junctions and symlinks are refused, and the folder is held while the file is open |
-| Tampered or huge history | Only the last 128 KB are read and invalid rows are ignored. The file is limited to 2 MB, plus one previous file |
+| Tampered or huge history | At most the last 3 MB of each file are read, row by row, and invalid rows are ignored. The file is limited to 3 MB, plus one previous file |
 | Opening the history folder as administrator | Opened through Windows Explorer, with a full path |
 | Opening with Windows without a prompt | Off by default. Only the copy in `Program Files` can turn it on, through a scheduled task that only administrators can change |
 | Opening the download page | Done by the Windows desktop, as the regular user. FanSentry itself makes no connection |
