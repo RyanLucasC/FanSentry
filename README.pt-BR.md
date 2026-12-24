@@ -46,7 +46,7 @@ O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil ne
 1. **Estudo e plano.** O trabalho começou por como o Windows lê os sensores da Dell, o que outros programas fazem e quais chamadas são seguras. O resultado é o [plano, em inglês](PLAN.md), com regras de segurança escritas antes do código.
 2. **Simulação primeiro.** Um notebook simulado reproduz calor, ventoinha travada e sensores que param de responder, para testar falhas sem risco.
 3. **Notebook real.** Depois, os sensores, as zonas e as cores do teclado foram conferidos no Dell G15 5515.
-4. **Conferência automática.** Mais de 130 testes rodam no GitHub Actions a cada mudança. O GitHub também monta cada download e assina uma prova da origem.
+4. **Conferência automática.** Os testes rodam no GitHub Actions a cada mudança. O GitHub também monta cada download e assina uma prova da origem.
 
 É escrito em Rust, com a janela em [Slint](https://slint.dev), usando Claude Code como ferramenta.
 
