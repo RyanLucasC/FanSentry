@@ -1,0 +1,12 @@
+[package]
+name = "fansentry-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fansentry-core = { path = "../fansentry-core" }
+
+[lints]
+workspace = true

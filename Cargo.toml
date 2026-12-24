@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/fansentry-core", "crates/fansentry-sim", "crates/fansentry-wmi", "crates/fansentry-cli", "crates/fansentry-tray", "crates/fansentry-ui"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/RyanLucasC/FanSentry"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

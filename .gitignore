@@ -1,0 +1,26 @@
+# Compilação
+/target/
+/dist/
+
+# Segredos: nunca enviar
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+.claude/settings.local.json
+
+# Dados deste computador gerados pelo programa
+*.csv
+*.log
+/status.txt
+/resultado-real.*
+
+# Rascunhos e ferramentas locais
+/.taste-skill/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
