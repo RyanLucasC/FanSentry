@@ -29,7 +29,7 @@
 
 Dell's official program for these laptops, Alienware Command Center, does a lot. For someone who only wants to follow temperature and fans, it is heavy. FanSentry does that part and stays out of the way.
 
-**How the numbers were measured:** on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry 0.4.1 stayed at 4 MB and Command Center went from 343 to 956 MB. Version 0.5.0 also has a small process that opens FanSentry again after a crash: a test build stayed at 5.6 MB for 1 minute, with both processes. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also has a fan curve, more thermal profiles and overclocking.
+**How the numbers were measured:** on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry 0.4.1 stayed at 4 MB and Command Center went from 343 to 956 MB. Version 0.5.1 also has a small process that opens FanSentry again after a crash: a test build stayed at 5.6 MB for 1 minute, with both processes. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also has a fan curve, more thermal profiles and overclocking.
 
 ## What it does
 
