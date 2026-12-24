@@ -2,7 +2,7 @@
 //!
 //! It only accepts [`Query`], the core's closed list of readings.
 
-use fansentry_core::{Language, Query, ReadError, Source};
+use fansentry_core::{Language, Query, ReadError, Source, Unit};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -342,6 +342,7 @@ fn read_text(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
 
 const SETTINGS: PCWSTR = w!("Software\\FanSentry");
 const LANGUAGE: PCWSTR = w!("Language");
+const UNIT: PCWSTR = w!("Temperature");
 
 /// Language chosen in the window or, if none was, the one Windows uses.
 pub fn load_language() -> Language {
@@ -362,13 +363,28 @@ pub fn load_language() -> Language {
 
 /// Remembers the choice for this user. Without it, the language only lasts until closing.
 pub fn save_language(language: Language) {
-    let text: Vec<u16> = language.code().encode_utf16().chain([0]).collect();
+    save_text(LANGUAGE, language.code());
+}
+
+/// Temperature unit chosen in the window. Celsius if none was.
+pub fn load_unit() -> Unit {
+    read_text(HKEY_CURRENT_USER, SETTINGS, UNIT)
+        .and_then(|symbol| Unit::from_symbol(&symbol))
+        .unwrap_or(Unit::Celsius)
+}
+
+pub fn save_unit(unit: Unit) {
+    save_text(UNIT, unit.symbol());
+}
+
+fn save_text(name: PCWSTR, value: &str) {
+    let text: Vec<u16> = value.encode_utf16().chain([0]).collect();
     // SAFETY: the pointer and the size in bytes refer to `text`, alive during the call.
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             SETTINGS,
-            LANGUAGE,
+            name,
             REG_SZ.0,
             Some(text.as_ptr().cast()),
             (text.len() * 2) as u32,

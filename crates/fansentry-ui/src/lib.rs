@@ -1,7 +1,9 @@
 //! FanSentry's window. It only shows what the monitor reads.
 
 use fansentry_core::monitor::{self, Connect, Control, Snapshot, Watchdog};
-use fansentry_core::{recent, tr, trf, Language, Reading, State, VERSION};
+use fansentry_core::{
+    is_measured, recent, temperature, tr, trf, Language, Reading, State, Unit, VERSION,
+};
 use slint::{ComponentHandle, ModelRc, PlatformError, VecModel};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -36,17 +38,28 @@ pub fn title(simulated: bool) -> &'static str {
     }
 }
 
+/// What the window asks the program to do.
+pub struct Actions {
+    pub save_language: fn(Language),
+    pub save_unit: fn(Unit),
+    pub open_history: fn(),
+}
+
 /// Opens the window and only returns when it closes. `history` is the file the tray records.
 pub fn open(
     connect: Connect,
     history: Option<PathBuf>,
     timestamp: fn() -> String,
     simulated: bool,
-    save_language: fn(Language),
+    model: Option<String>,
+    actions: Actions,
 ) -> Result<(), PlatformError> {
     let window = MainWindow::new()?;
     window.set_window_title(title(simulated).into());
     window.set_version(VERSION.into());
+    window.set_measured(model.as_deref().is_some_and(is_measured));
+    window.set_model(model.unwrap_or_default().into());
+    window.set_simulated(simulated);
     window.set_animated(animations_enabled());
     window.set_dots(ModelRc::new(VecModel::from(dots())));
 
@@ -75,10 +88,22 @@ pub fn open(
                 return;
             };
             language.set();
-            save_language(language);
+            (actions.save_language)(language);
             switched.set(true);
         }
     });
+    window.on_unit_clicked({
+        let switched = Rc::clone(&switched);
+        move |id| {
+            let Some(&unit) = Unit::ALL.get(id as usize) else {
+                return;
+            };
+            unit.set();
+            (actions.save_unit)(unit);
+            switched.set(true);
+        }
+    });
+    window.on_history_clicked(actions.open_history);
     let mut shown = Snapshot::initial();
     let mut has_icon = false;
     let mut watchdog = Watchdog::default();
@@ -121,14 +146,19 @@ pub fn open(
 
 fn show(window: &MainWindow, r: &Snapshot, series: &Series) {
     window.global::<Lang>().set_id(Language::current() as i32);
+    let unit = Unit::current();
+    window.set_unit(unit as i32);
+    window.set_scale(ModelRc::new(VecModel::from(
+        [100, 70, 40].map(|c| i32::from(unit.convert(c))).to_vec(),
+    )));
     let l = &r.reading;
     let (headline_text, detail) = headline(r);
     window.set_headline(headline_text.into());
     window.set_detail(capitalize(&detail).into());
     window.set_stuck(r.state == State::Stuck);
     window.set_profile(l.profile.map(|p| p.to_string()).unwrap_or_default().into());
-    window.set_cpu_c(l.cpu_c.map_or(0, i32::from));
-    window.set_gpu_c(l.gpu_c.map_or(0, i32::from));
+    window.set_cpu_c(l.cpu_c.map_or(0, |c| unit.convert(c).into()));
+    window.set_gpu_c(l.gpu_c.map_or(0, |c| unit.convert(c).into()));
     window.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
     window.set_cpu_speed(speed(l.cpu_rpm).into());
     window.set_gpu_speed(speed(l.gpu_rpm).into());
@@ -142,9 +172,10 @@ fn headline(r: &Snapshot) -> (&'static str, String) {
         (State::Stuck, Some(c), Some(rpm)) => (
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
             trf!(
-                "CPU at {c} °C and fan not going above {}.",
-                "Processador a {c} °C e rotação parada em {}.",
-                "Procesador a {c} °C y el ventilador no pasa de {}.",
+                "CPU at {} and fan not going above {}.",
+                "Processador a {} e rotação parada em {}.",
+                "Procesador a {} y el ventilador no pasa de {}.",
+                temperature(c),
                 speed(Some(rpm))
             ),
         ),

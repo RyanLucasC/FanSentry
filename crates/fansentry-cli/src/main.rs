@@ -1,9 +1,9 @@
 use fansentry_core::{
-    max_speed, tr, trf, Detector, History, Inventory, Language, ReadError, Reading, Source, State,
-    CPU_FAN, GPU_FAN, VERSION,
+    max_speed, temperature, tr, trf, Detector, History, Inventory, Language, ReadError, Reading,
+    Source, State, CPU_FAN, GPU_FAN, VERSION,
 };
 use fansentry_sim::{Scenario, Simulator};
-use fansentry_wmi::{harden_process, load_language, local_timestamp, model, Laptop};
+use fansentry_wmi::{harden_process, load_language, load_unit, local_timestamp, model, Laptop};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
@@ -151,6 +151,7 @@ fn parse_args(arguments: &[String]) -> Result<Option<Options>, String> {
 
 fn main() -> ExitCode {
     harden_process();
+    load_unit().set();
     load_language().set();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let options = match parse_args(&arguments) {
@@ -259,7 +260,7 @@ fn status(o: &Options) -> Result<ExitCode, String> {
         "CPU              {:>11}   {:>11}   {}",
         "Processador      {:>11}   {:>11}   {}",
         "Procesador       {:>11}   {:>11}   {}",
-        text(l.cpu_c, " °C"),
+        text(l.cpu_c.map(temperature), ""),
         text(l.cpu_rpm, " RPM"),
         cpu.unwrap_or_default()
     );
@@ -267,7 +268,7 @@ fn status(o: &Options) -> Result<ExitCode, String> {
         "Graphics card    {:>11}   {:>11}   {}",
         "Placa de vídeo   {:>11}   {:>11}   {}",
         "Tarjeta gráfica  {:>11}   {:>11}   {}",
-        text(l.gpu_c, " °C"),
+        text(l.gpu_c.map(temperature), ""),
         text(l.gpu_rpm, " RPM"),
         gpu.unwrap_or_default()
     );
@@ -358,9 +359,9 @@ fn record(o: &Options) -> Result<ExitCode, String> {
         history.record(&timestamp, &l, state).map_err(record)?;
         println!(
             "{timestamp}   CPU {} {}   GPU {} {}",
-            text(l.cpu_c, " °C"),
+            text(l.cpu_c.map(temperature), ""),
             text(l.cpu_rpm, " RPM"),
-            text(l.gpu_c, " °C"),
+            text(l.gpu_c.map(temperature), ""),
             text(l.gpu_rpm, " RPM")
         );
         if state != previous {

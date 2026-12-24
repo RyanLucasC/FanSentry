@@ -123,7 +123,7 @@ impl Inventory {
             Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
             Err(_) => false,
         };
-        let measured = source.model().is_some_and(|m| m.contains(MEASURED_MODEL));
+        let measured = source.model().is_some_and(|m| is_measured(&m));
         let slow_cpu_rpm = if measured {
             MEASURED_SLOW_RPM
         } else {
@@ -141,6 +141,11 @@ impl Inventory {
             slow_cpu_rpm,
         })
     }
+}
+
+/// Was this model tested on real hardware?
+pub fn is_measured(model: &str) -> bool {
+    model.contains(MEASURED_MODEL)
 }
 
 /// Highest speed the firmware reports for the fan.

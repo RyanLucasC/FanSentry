@@ -4,7 +4,7 @@ use crate::text;
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
 use fansentry_core::{tr, trf, History, Language, State};
 use fansentry_ui::icon::load_icon;
-use fansentry_wmi::load_language;
+use fansentry_wmi::{load_language, load_unit};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
@@ -239,6 +239,7 @@ impl Tray {
     }
 
     fn update(&self, create: bool) {
+        load_unit().set();
         if self.follow_language {
             load_language().set();
         }
@@ -436,7 +437,7 @@ fn copy_text(text_: &str, target: &mut [u16]) {
     }
 }
 
-fn open_history() {
+pub fn open_history() {
     let Some(folder) = History::default_path().and_then(|c| Some(c.parent()?.to_path_buf())) else {
         return;
     };

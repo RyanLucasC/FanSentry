@@ -7,7 +7,10 @@ mod window;
 use fansentry_core::monitor::{self, Connect, Control, Snapshot};
 use fansentry_core::{tr, trf, History, Language, ReadError};
 use fansentry_sim::{Scenario, Simulator};
-use fansentry_wmi::{harden_process, load_language, local_timestamp, save_language, Laptop};
+use fansentry_wmi::{
+    harden_process, load_language, load_unit, local_timestamp, model, save_language, save_unit,
+    Laptop,
+};
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -45,6 +48,7 @@ fn main() -> ExitCode {
         }
     };
     forced.unwrap_or_else(load_language).set();
+    load_unit().set();
     // The tray opens the window with `--window`, in another process.
     let window_only = list.first() == Some(&"--window");
     if window_only {
@@ -100,12 +104,24 @@ fn main() -> ExitCode {
     // Made-up numbers do not go into the real history.
     let path = simulate.is_none().then(History::default_path).flatten();
     if window_only {
-        let save: fn(Language) = if forced.is_some() {
-            |_| ()
-        } else {
-            save_language
+        let fixed = forced.is_some();
+        let actions = fansentry_ui::Actions {
+            save_language: if fixed { |_| () } else { save_language },
+            save_unit: if fixed { |_| () } else { save_unit },
+            open_history: window::open_history,
         };
-        return match fansentry_ui::open(connect, path, local_timestamp, simulate.is_some(), save) {
+        let model = match simulate {
+            Some(_) => None,
+            None => model(),
+        };
+        return match fansentry_ui::open(
+            connect,
+            path,
+            local_timestamp,
+            simulate.is_some(),
+            model,
+            actions,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 message(&trf!(

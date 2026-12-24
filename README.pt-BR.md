@@ -25,6 +25,7 @@
 - Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
 - Guarda um histórico em CSV, que abre no Excel, com tamanho limitado.
 - Funciona em português, inglês e espanhol. Segue o idioma do Windows, e você pode trocar em Configurações.
+- Mostra a temperatura em °C ou °F.
 
 O FanSentry **só lê** o notebook. Ele não muda a rotação, o perfil nem o G-Mode. Não usa internet, não coleta dados e não instala driver.
 

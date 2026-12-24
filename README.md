@@ -25,6 +25,7 @@
 - Tells you when something needs attention, and stays quiet the rest of the time.
 - Keeps a size-limited CSV history that opens in Excel.
 - Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and you can change it in Settings.
+- Shows temperatures in °C or °F.
 
 FanSentry is **read-only**. It does not change fan speed, thermal profile or G-Mode. It uses no network, collects no data and installs no driver.
 

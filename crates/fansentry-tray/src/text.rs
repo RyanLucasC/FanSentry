@@ -1,5 +1,5 @@
 use fansentry_core::monitor::Snapshot;
-use fansentry_core::{tr, trf, State};
+use fansentry_core::{temperature, tr, trf, State};
 
 fn value(v: Option<impl ToString>, unit: &str) -> String {
     v.map_or(tr("no reading", "sem leitura", "sin lectura").into(), |v| {
@@ -15,14 +15,14 @@ pub fn menu_lines(r: &Snapshot) -> Vec<String> {
             "CPU: {}, {}",
             "Processador: {}, {}",
             "Procesador: {}, {}",
-            value(l.cpu_c, " °C"),
+            value(l.cpu_c.map(temperature), ""),
             value(l.cpu_rpm, " RPM")
         ),
         trf!(
             "Graphics card: {}, {}",
             "Placa de vídeo: {}, {}",
             "Tarjeta gráfica: {}, {}",
-            value(l.gpu_c, " °C"),
+            value(l.gpu_c.map(temperature), ""),
             value(l.gpu_rpm, " RPM")
         ),
         trf!(
@@ -72,9 +72,9 @@ pub fn tooltip(r: &Snapshot) -> String {
     truncate(
         &format!(
             "{alert}CPU {}, {}\nGPU {}, {}",
-            value(l.cpu_c, " °C"),
+            value(l.cpu_c.map(temperature), ""),
             value(l.cpu_rpm, " RPM"),
-            value(l.gpu_c, " °C"),
+            value(l.gpu_c.map(temperature), ""),
             value(l.gpu_rpm, " RPM")
         ),
         127,
@@ -87,7 +87,7 @@ pub fn alert(r: &Snapshot) -> Option<(&'static str, String)> {
         State::Stuck => Some((
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
             trf!("CPU at {} and fan not going above {}. Save your work. If it does not improve, shut down, unplug the charger and hold the power button for 30 seconds.", "CPU a {} e rotação parada em {}. Salve seu trabalho. Se não melhorar, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "CPU a {} y el ventilador no pasa de {}. Guarda tu trabajo. Si no mejora, apaga el equipo, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.",
-                value(r.reading.cpu_c, " °C"),
+                value(r.reading.cpu_c.map(temperature), ""),
                 value(r.reading.cpu_rpm, " RPM")
             ),
         )),
