@@ -162,6 +162,8 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 - [x] Do not show those 0 RPM as if the fans had stopped: for at most 10 s the speed reads "adjusting" (simulator)
 - [x] Measure the background memory again with the watchdog (3.5 + 2.1 MB for 1 minute on the installed copy) and correct the comparison in the READMEs
 
+**Balanced is slow to react (2026-12-24):** with the CPU between 85 and 93 °C, the fan stayed at 2,800 RPM for about 3 minutes before going to 3,100, and at 2,000 RPM for about 1 minute earlier that day. FanSentry showed the stuck fan alert each time, and it went away by itself. To decide with more days of history: whether the 20 s limit is too short for this laptop. Until then the option that turns G-Mode on by itself would also act in these cases.
+
 **Change to the watchdog:** the first plan had it turn G-Mode on if the main program died. In Stage 4 the firmware drives the fans in both modes, so a crash leaves cooling as it was. The watchdog only reopens the tray, and the tray acts on a stuck fan if the option is on. This way a single process sends commands. Stage 5 must review this, because a custom curve depends on the program being alive.
 
 **Known limit:** if Dell's own interface stops replying, the watchdog cannot act either. In that case it warns to shut down.

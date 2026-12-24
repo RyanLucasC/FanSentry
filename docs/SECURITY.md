@@ -1,6 +1,6 @@
 # FanSentry security
 
-This page describes the code in this repository. Switching modes is not in version 0.4.1, which only reads the fans. It was tested once on a real Dell G15 5515, in both directions. The failures were only tested in simulation.
+This page describes the code in this repository. Switching modes exists since version 0.5.0; older ones only read the fans. It was tested once on a real Dell G15 5515, in both directions. The failures were only tested in simulation.
 
 Windows only allows administrators to read the fans. So the main risk is not the internet (the program uses no network): it is another program on the computer using FanSentry to gain administrator rights.
 

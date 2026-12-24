@@ -9,11 +9,11 @@ const COLORS = {
 const TEXTS = {
   '': [
     ['Memory in the background', '6 MB', 6, 'at least 340 MB', 340],
-    ['Disk space', '16 MB', 16, '1.1 GB', 1126],
+    ['Disk space', '17 MB', 17, '1.1 GB', 1126],
   ],
   '-pt': [
     ['Memória em segundo plano', '6 MB', 6, 'pelo menos 340 MB', 340],
-    ['Espaço em disco', '16 MB', 16, '1,1 GB', 1126],
+    ['Espaço em disco', '17 MB', 17, '1,1 GB', 1126],
   ],
 };
 const BAR = 328;

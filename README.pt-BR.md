@@ -19,7 +19,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/comparison-pt-dark.svg">
-    <img src="docs/brand/comparison-pt-light.svg" alt="O FanSentry usa 6 MB de memória em segundo plano e 16 MB em disco. O Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco." width="800">
+    <img src="docs/brand/comparison-pt-light.svg" alt="O FanSentry usa 6 MB de memória em segundo plano e 17 MB em disco. O Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco." width="800">
   </picture>
 </p>
 
@@ -29,10 +29,11 @@
 
 O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz muita coisa. Para quem só quer acompanhar temperatura e ventoinhas, ele é pesado. O FanSentry faz essa parte sem atrapalhar.
 
-**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry 0.4.1 ficou em 4 MB e o Command Center variou de 343 a 956 MB. A próxima versão tem também um pequeno processo que reabre o FanSentry se ele falhar: os dois juntos ficaram em 5,6 MB durante 1 minuto. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também tem curva de ventoinha, mais perfis térmicos e overclock.
+**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry 0.4.1 ficou em 4 MB e o Command Center variou de 343 a 956 MB. A versão 0.5.0 tem também um pequeno processo que reabre o FanSentry se ele falhar: uma versão de teste ficou em 5,6 MB durante 1 minuto, com os dois processos. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também tem curva de ventoinha, mais perfis térmicos e overclock.
 
 ## O que faz
 
+- **Equilibrado ou G-Mode:** um clique na janela ou no menu perto do relógio. Só no Dell G15 5515.
 - **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel.
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
@@ -41,7 +42,7 @@ O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 
-**A versão 0.4.1 não controla as ventoinhas.** A próxima vai trocar entre **Equilibrado** e **G-Mode**, só no Dell G15 5515 e só se você escolher. A troca foi testada uma vez no notebook real, em 24 de dezembro de 2026, nos dois sentidos.
+**O modo só muda quando você escolhe.** Cada troca é conferida, e uma falha aparece na tela. A troca foi testada uma vez no G15 5515 real, em 24 de dezembro de 2026, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
 
 Os dois modos são do próprio notebook, que continua comandando as ventoinhas mesmo se o FanSentry fechar. O FanSentry nunca define a rotação por conta própria. Não usa internet, não coleta dados e não instala driver.
 
@@ -71,9 +72,9 @@ No G15 5515, se o processador ficar a 85 °C ou mais, com a ventoinha dele abaix
 
 Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook. Nos perfis silenciosos, é 1.000 RPM. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
 
-Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
+Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. No G15 5515 ele também apareceu em uso pesado, quando o Equilibrado levou até 3 minutos para acelerar a ventoinha, e sumiu sozinho. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
 
-A próxima versão também terá uma opção, desligada de fábrica, para ligar o G-Mode uma vez quando isso acontecer com a ventoinha do processador. Ainda não se sabe se isso solta uma ventoinha travada no G15 5515.
+Uma opção em Configurações, desligada de fábrica, liga o G-Mode uma vez quando isso acontece com a ventoinha do processador. Ela só foi testada em simulação. Ainda não se sabe se isso solta uma ventoinha travada no G15 5515.
 
 </details>
 
@@ -104,10 +105,10 @@ Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o res
 
 O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows, mas você pode ligar isso em Configurações.
 
-Para conferir se o download saiu mesmo deste repositório, com o [GitHub CLI](https://cli.github.com):
+Para conferir se o download saiu mesmo deste repositório, use o [GitHub CLI](https://cli.github.com) com o nome do arquivo que você baixou:
 
 ```powershell
-gh attestation verify FanSentry-0.4.1-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-VERSAO-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Para remover:
@@ -128,7 +129,7 @@ O simulador funciona em qualquer PC com Windows 11, sem administrador:
 .\fansentry-tray.exe --simulate load
 ```
 
-Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido), `other-model` (outro modelo) e, a partir da próxima versão, `mode-fails` (a troca de modo falha). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
+Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido), `other-model` (outro modelo) e `mode-fails` (a troca de modo falha). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
 
 ## Usar no terminal
 
@@ -154,7 +155,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Publicar a troca entre Equilibrado e G-Mode. Depois, a curva de ventoinha. Os efeitos de luz do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
+Testar no notebook os efeitos de luz do teclado. Depois, a curva de ventoinha. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 
