@@ -150,7 +150,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] CPU, graphics card and memory usage, in the simulator: standard Windows counters, only while the window is open and not minimized. The tray does not measure it and the history does not keep it
 - [x] A laptop that reports no graphics card items says so in the window, in the simulator
 - [ ] First run on the laptop, with the maintainer watching: order of the zones, colors, flicker and conflict with AWCC (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
-- [ ] On the laptop: which zone ids the controller uses. Dell's description of the 5515 gives 8 to 11, not confirmed yet; `identify_zones` tries three sets
+- [x] On the laptop: which zone ids the controller uses. Confirmed on the 5515 on 2026-12-24: 0x08 to 0x0B, from left to right; 0x00 to 0x03 and 0x10 to 0x13 change nothing
 - [ ] On the laptop: the new effects, lights on battery, and usage numbers compared with Task Manager. Zones of other models need reports from owners
 - [x] Per-game rules: light, Windows power mode and compact window, in the simulator
 - [ ] Per-game rules with a real game and the real power mode (it needs the Balanced power plan)
