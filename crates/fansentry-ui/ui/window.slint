@@ -38,19 +38,26 @@ component Card inherits Rectangle {
 
 component Button inherits Rectangle {
     in property <string> text;
+    // The current one in a group of choices.
+    in property <bool> selected;
+    // Off for buttons covered by another page, so Tab does not reach them.
+    in property <bool> reachable: true;
     callback activated;
     width: label.preferred-width + 34px;
     height: 34px;
     border-radius: self.height / 2;
     border-width: focus-area.has-focus ? 2px : 1px;
     border-color: focus-area.has-focus ? Theme.text : Theme.control;
-    background: touch.has-hover ? Theme.raised : transparent;
+    background: selected ? Theme.text : touch.has-hover ? Theme.raised : transparent;
     animate background { duration: 160ms; }
     accessible-role: button;
     accessible-label: text;
+    accessible-checkable: selected;
+    accessible-checked: selected;
     accessible-action-default => { root.activated(); }
-    label := Label { text: root.text; }
+    label := Label { text: root.text; color: root.selected ? Theme.page : Theme.text; }
     focus-area := FocusScope {
+        enabled: root.reachable;
         key-pressed(e) => {
             if (e.text == Key.Return || e.text == Key.Space) {
                 root.activated();
@@ -60,6 +67,45 @@ component Button inherits Rectangle {
         }
     }
     touch := TouchArea { clicked => { root.activated(); } }
+}
+
+// A card that starts closed and opens on click.
+component Question inherits Rectangle {
+    in property <string> title;
+    in property <string> answer;
+    property <bool> open;
+    background: touch.has-hover ? Theme.raised : Theme.card;
+    border-radius: 20px;
+    border-width: focus-area.has-focus ? 2px : 0px;
+    border-color: Theme.text;
+    animate background { duration: 160ms; }
+    accessible-role: button;
+    accessible-label: title + (open ? " " + answer : "");
+    accessible-expandable: true;
+    accessible-expanded: open;
+    accessible-action-default => { root.open = !root.open; }
+    focus-area := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.open = !root.open;
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.open = !root.open; } }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: space-between;
+            Label { text: root.title; font-weight: 600; }
+            Label { text: root.open ? "–" : "+"; color: Theme.muted; }
+        }
+        if root.open: Label { text: root.answer; color: Theme.muted; wrap: word-wrap; }
+    }
 }
 
 component Mark inherits Rectangle {
@@ -100,6 +146,8 @@ component Degrees inherits HorizontalLayout {
     }
 }
 
+enum Page { home, settings, about }
+
 export component MainWindow inherits Window {
     in property <string> window-title: "FanSentry";
     in property <string> version;
@@ -118,12 +166,14 @@ export component MainWindow inherits Window {
     in property <bool> animated;
     in property <bool> shown: true;
     callback language-clicked(int);
-    // Each language by its own name, for whoever does not understand the current one.
-    property <[string]> languages: ["English", "Português", "Español"];
-    property <int> first-other: Lang.id == 0 ? 1 : 0;
-    property <int> second-other: Lang.id == 2 ? 1 : 2;
     property <angle> spin;
-    property <bool> about-open;
+    property <Page> page: Page.home;
+    // The alert is on the home page: never leave it covered by another one.
+    changed stuck => {
+        if (root.stuck) {
+            root.page = Page.home;
+        }
+    }
     property <color> lit-color: stuck ? Theme.alert : cpu-rpm < 0 ? Theme.dot : Theme.gold;
 
     title: window-title;
@@ -135,7 +185,7 @@ export component MainWindow inherits Window {
     // 25 frames per second are enough for a slow spin and cost little.
     Timer {
         interval: 40ms;
-        running: root.animated && root.shown && !root.about-open && root.cpu-rpm > 0;
+        running: root.animated && root.shown && root.page == Page.home && root.cpu-rpm > 0;
         triggered => { root.spin = mod(root.spin + 1.6deg * root.cpu-rpm / 1700, 360deg); }
     }
 
@@ -290,13 +340,50 @@ export component MainWindow inherits Window {
             height: 34px;
             spacing: 10px;
             alignment: end;
-            Button { text: root.languages[root.first-other]; activated => { root.language-clicked(root.first-other); } }
-            Button { text: root.languages[root.second-other]; activated => { root.language-clicked(root.second-other); } }
-            Button { text: Lang.t("About", "Sobre", "Acerca de"); activated => { root.about-open = true; } }
+            Button { text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
+            Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.home; activated => { root.page = Page.about; } }
         }
     }
 
-    if root.about-open: Rectangle {
+    if root.page == Page.settings: Rectangle {
+        background: Theme.page;
+        TouchArea { }
+        VerticalLayout {
+            padding: 22px;
+            padding-bottom: 14px;
+            spacing: 10px;
+            Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; height: 52px; vertical-alignment: center; }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    Label { text: Lang.t("Language", "Idioma", "Idioma"); font-weight: 600; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 10px;
+                        // Each language by its own name, for whoever does not understand the current one.
+                        for name[i] in ["English", "Português", "Español"]: Button {
+                            text: name;
+                            selected: Lang.id == i;
+                            activated => { root.language-clicked(i); }
+                        }
+                    }
+                }
+            }
+            Question {
+                title: Lang.t("What if a fan does not speed up?", "E se uma ventoinha não acelerar?", "¿Y si un ventilador no acelera?");
+                answer: Lang.t("FanSentry warns you if the CPU stays hot with a slow fan for 20 seconds. Save your work, shut down, unplug the charger and hold the power button for 30 seconds.", "O FanSentry avisa se o processador ficar quente com a ventoinha lenta por 20 segundos. Salve seu trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "FanSentry te avisa si el procesador sigue caliente con el ventilador lento durante 20 segundos. Guarda tu trabajo, apaga, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.");
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                height: 34px;
+                alignment: end;
+                Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } }
+            }
+        }
+    }
+
+    if root.page == Page.about: Rectangle {
         background: Theme.page;
         TouchArea { }
         VerticalLayout {
@@ -304,9 +391,9 @@ export component MainWindow inherits Window {
             spacing: 12px;
             HorizontalLayout { alignment: center; Mark { } }
             Label { text: "FanSentry " + root.version; font-size: 28px; font-weight: 350; horizontal-alignment: center; }
-            Label { text: Lang.t("Temperature and fan monitor for the Dell G15 5515.\nUnofficial project. MIT license.", "Monitor de temperatura e ventoinhas para o Dell G15 5515.\nProjeto não oficial. Licença MIT.", "Monitor de temperatura y ventiladores para el Dell G15 5515.\nProyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
+            Label { text: Lang.t("Temperature and fan monitor for Dell G and Alienware.\nTested on the Dell G15 5515. Unofficial project. MIT license.", "Monitor de temperatura e ventoinhas para Dell G e Alienware.\nTestado no Dell G15 5515. Projeto não oficial. Licença MIT.", "Monitor de temperatura y ventiladores para Dell G y Alienware.\nProbado en el Dell G15 5515. Proyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
             HorizontalLayout { alignment: center; AboutSlint { width: 220px; height: 130px; } }
-            HorizontalLayout { alignment: center; Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.about-open = false; } } }
+            HorizontalLayout { alignment: center; Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } } }
         }
     }
 }

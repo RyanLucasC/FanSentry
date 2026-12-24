@@ -49,6 +49,10 @@ impl Simulator {
 }
 
 impl Source for Simulator {
+    fn model(&self) -> Option<String> {
+        Some("Dell G15 5515".into())
+    }
+
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError> {
         self.requests.push((query, argument));
         // CPU °C, GPU °C, CPU RPM, GPU RPM, profile, G-Mode

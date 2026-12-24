@@ -1,6 +1,6 @@
 # FanSentry: plan
 
-Lightweight open source temperature and fan monitor for the Dell G15 5515. Later, thermal profile switching with stuck fan protection.
+Lightweight open source temperature and fan monitor for Dell G and Alienware laptops, tested on the Dell G15 5515. Later, thermal profile switching with stuck fan protection.
 
 **Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Protections are in `docs/SECURITY.md`.
 
@@ -75,6 +75,10 @@ The core depends on a reading interface (`trait`), not on WMI. So the same tests
 5. **Time limit** on WMI calls, outside the UI thread.
 6. **Unknown model:** always read-only.
 
+### Other models
+
+Fans, sensors and profiles come from the firmware, with codes from the public Linux documentation. A missing G-Mode or GPU item is not an error; a missing CPU item is. With two fans for the same part, the slowest counts. Tested only in simulation (`crates/fansentry-sim/tests/models.rs`), until owners send reports.
+
 ## 6. Stuck fan detector
 
 Initial values, to be calibrated with the real history:
@@ -82,6 +86,8 @@ Initial values, to be calibrated with the real history:
 - **Suspected:** CPU at 85 °C or more **and** CPU fan below 3,000 RPM for 20 s. Once suspected, only cooling below 80 °C or the fan speeding up restarts the count.
 - **Not stuck:** fan stopped while the laptop is cool.
 - **No reading** for several attempts also raises an alert.
+
+On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement.
 
 For now it **only warns and records**. It fixes nothing.
 
@@ -112,7 +118,8 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 ### Stage 3: window
 - [x] Home screen in Slint, still read-only (simulator and laptop)
 - [x] Animations paused while the window is minimized (0 ms of CPU in 5 s)
-- [x] English, Brazilian Portuguese and Spanish, following Windows, with buttons to switch
+- [x] English, Brazilian Portuguese and Spanish, following Windows, with a choice in Settings
+- [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
 
 ### Stage 4: modes, only after the maintainer's approval

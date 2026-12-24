@@ -1,7 +1,7 @@
 use crate::Reading;
 use std::time::Duration;
 
-/// Initial values, to be calibrated with the laptop's real history.
+/// Values measured on the G15 5515. Other models change `min_speed` (see `Inventory`).
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub cpu_hot_c: u8,
@@ -53,6 +53,14 @@ impl Detector {
             limits,
             ..Detector::default()
         }
+    }
+
+    /// For the fan of a given laptop.
+    pub fn for_slow_speed(min_speed: u16) -> Detector {
+        Detector::new(Limits {
+            min_speed,
+            ..Limits::default()
+        })
     }
 
     /// `now` is the time since monitoring began.

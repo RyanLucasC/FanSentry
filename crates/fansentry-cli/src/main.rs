@@ -284,7 +284,25 @@ fn status(o: &Options) -> Result<ExitCode, String> {
             tr("off", "desligado", "desactivado")
         }
     });
-    println!("G-Mode           {}", text(g, ""));
+    let g = match g {
+        None if !inventory.has_g_mode => {
+            tr("not available", "não disponível", "no disponible").to_string()
+        }
+        g => text(g, ""),
+    };
+    println!("G-Mode           {g}");
+    // Identifies the hardware in a report about a new model.
+    let codes = |list: &[u8]| {
+        let list: Vec<String> = list.iter().map(|c| format!("{c:02X}")).collect();
+        list.join(" ")
+    };
+    say!(
+        "Fans             {}\nSensors          {}",
+        "Ventoinhas       {}\nSensores         {}",
+        "Ventiladores     {}\nSensores         {}",
+        codes(&inventory.fans),
+        codes(&inventory.sensors)
+    );
     for (name, error) in &l.failures {
         complain!(
             "Failed: {name}: {error}",
@@ -330,7 +348,7 @@ fn record(o: &Options) -> Result<ExitCode, String> {
     );
 
     let began = Instant::now();
-    let mut detector = Detector::default();
+    let mut detector = Detector::for_slow_speed(inventory.slow_cpu_rpm);
     let mut previous = State::Normal;
     loop {
         let round = Instant::now();

@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Monitor leve de temperatura e ventoinhas para o Dell G15 5515, com aviso de ventoinha travada.</p>
+<p align="center">Monitor leve de temperatura e ventoinhas para notebooks Dell G e Alienware.</p>
 
 <p align="center">
   <a href="https://github.com/RyanLucasC/FanSentry/releases/latest"><b>Baixar para Windows</b></a>
@@ -22,10 +22,9 @@
 
 - Mostra a temperatura e a rotação do processador e da placa de vídeo.
 - Fica na bandeja do Windows. A janela só abre quando você clica no ícone.
-- Avisa quando o processador está quente e a ventoinha dele não acelera.
-- Avisa quando as leituras param de chegar, em vez de deixar números velhos na tela.
+- Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
 - Guarda um histórico em CSV, que abre no Excel, com tamanho limitado.
-- Funciona em português, inglês e espanhol. Segue o idioma do Windows, e os botões da janela trocam.
+- Funciona em português, inglês e espanhol. Segue o idioma do Windows, e você pode trocar em Configurações.
 
 O FanSentry **só lê** o notebook. Ele não muda a rotação, o perfil nem o G-Mode. Não usa internet, não coleta dados e não instala driver.
 
@@ -33,14 +32,35 @@ O FanSentry **só lê** o notebook. Ele não muda a rotação, o perfil nem o G-
 
 | | |
 |---|---|
-| Notebook | Testado só no **Dell G15 5515**, com BIOS 1.32.0. Em outros modelos pode não ler nada |
+| Notebook | Testado no **Dell G15 5515**, BIOS 1.32.0. Veja [outros modelos](#outros-modelos) |
 | Sistema | Windows 11 de 64 bits |
 | Permissão | Administrador, porque o Windows só libera esta leitura assim |
 | Memória | Cerca de 32 MB na bandeja e 39 MB na janela, medidos no notebook |
 
-- O aviso de ventoinha travada foi testado em simulação, não com uma ventoinha travada de verdade.
-- A ventoinha da placa de vídeo é mostrada, mas ainda não gera aviso de travamento.
-- O FanSentry não substitui a proteção de calor do notebook. Se ele esquentar demais, desligue.
+O FanSentry não substitui a proteção de calor do notebook. Se ele esquentar demais, desligue.
+
+<details>
+<summary>E se uma ventoinha não acelerar?</summary>
+
+No G15 5515, se o processador ficar a 85 °C ou mais, com a ventoinha dele abaixo de 3.000 RPM por 20 segundos, o FanSentry mostra um aviso com o que fazer: salvar o trabalho, desligar, tirar o carregador e segurar o botão de ligar por 30 segundos.
+
+Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
+
+Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
+
+</details>
+
+## Outros modelos
+
+O FanSentry pergunta ao notebook quais ventoinhas, sensores e perfis ele tem. Por isso deve funcionar em outros modelos com a interface AWCC da Dell. O [driver do Linux](https://docs.kernel.org/wmi/devices/alienware-wmi.html) para essa mesma interface lista os Dell G15, G16, G3 e G5 e os Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 e Aurora.
+
+**Só o G15 5515 foi testado no aparelho de verdade.** Os outros foram testados em simulação. Modelos com duas ventoinhas de CPU ou de GPU mostram a mais lenta de cada par.
+
+Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o resultado em um [relato de modelo](https://github.com/RyanLucasC/FanSentry/issues/new?template=model-report.yml):
+
+```powershell
+& "C:\Program Files\FanSentry\fansentry.exe" status
+```
 
 ## Instalar
 
@@ -74,7 +94,7 @@ O histórico fica em `%LOCALAPPDATA%\FanSentry`. Apague essa pasta se não quise
 O simulador funciona em qualquer PC com Windows 11, sem administrador:
 
 ```powershell
-.\fansentry-tray.exe --simulate stuck
+.\fansentry-tray.exe --simulate load
 ```
 
 Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta) e `faulty` (números sem sentido). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
@@ -103,7 +123,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Troca entre Balanced e G-Mode, com proteção contra travamento. Depois, curva de ventoinha e luzes do teclado. Os detalhes estão no [plano, em inglês](PLAN.md).
+Troca entre Balanced e G-Mode. Depois, curva de ventoinha e luzes do teclado. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 

@@ -3,17 +3,31 @@ use std::fmt;
 
 pub const CPU_FAN: u8 = 0x32;
 pub const GPU_FAN: u8 = 0x33;
+/// Larger models have a second fan for the same part.
+const CPU_FANS: [u8; 2] = [CPU_FAN, 0x3B];
+const GPU_FANS: [u8; 2] = [GPU_FAN, 0x3C];
 const SENSOR_CPU: u8 = 0x01;
 const SENSOR_GPU: u8 = 0x06;
 
 /// More items than this means an invalid reply.
-const MAX_ITEMS: u32 = 16;
+const MAX_ITEMS: u32 = 32;
 const TEMPERATURES: std::ops::RangeInclusive<u32> = 1..=115;
 const SPEED_LIMIT: u32 = 8_000;
 
+/// The only model where a stuck fan was measured: 2,800 RPM, with 3,100 or more when healthy.
+const MEASURED_MODEL: &str = "G15 5515";
+const MEASURED_SLOW_RPM: u16 = 3_000;
+/// Used when the firmware does not report the maximum speed.
+const UNKNOWN_SLOW_RPM: u16 = 1_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
+    Quiet,
     Balanced,
+    BalancedPerformance,
+    Performance,
+    Cool,
+    LowPower,
     GMode,
     Custom,
     Other(u8),
@@ -22,7 +36,13 @@ pub enum Profile {
 impl Profile {
     fn from_code(code: u8) -> Profile {
         match code {
-            0x97 => Profile::Balanced,
+            // Two families of codes: 0x9_ on older models and 0xA_ on newer ones.
+            0x96 | 0xA3 => Profile::Quiet,
+            0x97 | 0xA0 => Profile::Balanced,
+            0x98 | 0xA1 => Profile::BalancedPerformance,
+            0x99 | 0xA4 => Profile::Performance,
+            0xA2 => Profile::Cool,
+            0xA5 => Profile::LowPower,
             0xAB => Profile::GMode,
             0x00 => Profile::Custom,
             other => Profile::Other(other),
@@ -34,7 +54,12 @@ impl Profile {
     /// Name for the history, the same in every language.
     pub fn id(self) -> String {
         match self {
+            Profile::Quiet => "Quiet".into(),
             Profile::Balanced => "Balanced".into(),
+            Profile::BalancedPerformance => "Balanced performance".into(),
+            Profile::Performance => "Performance".into(),
+            Profile::Cool => "Cool".into(),
+            Profile::LowPower => "Low power".into(),
             Profile::GMode => "G-Mode".into(),
             Profile::Custom => "Custom".into(),
             Profile::Other(c) => format!("0x{c:02X}"),
@@ -45,8 +70,6 @@ impl Profile {
 impl fmt::Display for Profile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Profile::Balanced => write!(f, "Balanced"),
-            Profile::GMode => write!(f, "G-Mode"),
             Profile::Custom => f.write_str(&trf!(
                 "Custom (AWCC)",
                 "Personalizado (AWCC)",
@@ -57,6 +80,8 @@ impl fmt::Display for Profile {
                 "desconhecido (0x{c:02X})",
                 "desconocido (0x{c:02X})"
             )),
+            // Dell's own names, the same in every language.
+            known => f.write_str(&known.id()),
         }
     }
 }
@@ -73,6 +98,10 @@ fn read_raw(source: &mut dyn Source, query: Query, argument: u8) -> Result<u32, 
 pub struct Inventory {
     pub fans: Vec<u8>,
     pub sensors: Vec<u8>,
+    /// Alienware models may not have it.
+    pub has_g_mode: bool,
+    /// Below this speed, the fan of a hot CPU is suspected of being stuck.
+    pub slow_cpu_rpm: u16,
 }
 
 impl Inventory {
@@ -82,16 +111,34 @@ impl Inventory {
         if fans == 0 || fans + sensors > MAX_ITEMS {
             return Err(ReadError::ImpossibleValue(description));
         }
-        // The firmware lists the fans first, then the sensors. On this model the
+        // The firmware lists the fans first, then the sensors. The
         // sensors carry an extra bit (0x101, 0x106); the code is in the first byte.
         let mut codes = Vec::new();
         for position in 0..fans + sensors {
             codes.push((read_raw(source, Query::Identifier, position as u8)? & 0xFF) as u8);
         }
         let sensors = codes.split_off(fans as usize);
+        let has_g_mode = match read_raw(source, Query::GMode, 0) {
+            Ok(_) => true,
+            Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
+            Err(_) => false,
+        };
+        let measured = source.model().is_some_and(|m| m.contains(MEASURED_MODEL));
+        let slow_cpu_rpm = if measured {
+            MEASURED_SLOW_RPM
+        } else {
+            // Not measured on these models: only a clearly slow fan counts, to avoid false alarms.
+            match max_speed(source, CPU_FAN) {
+                Ok(max) => max / 5 * 2,
+                Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
+                Err(_) => UNKNOWN_SLOW_RPM,
+            }
+        };
         Ok(Inventory {
             fans: codes,
             sensors,
+            has_g_mode,
+            slow_cpu_rpm,
         })
     }
 }
@@ -123,36 +170,57 @@ impl Reading {
             source,
             failures: Vec::new(),
         };
-        let has_fan = |c| inventory.fans.contains(&c);
-        let has_sensor = |c| inventory.sensors.contains(&c);
-        let cpu_c = reader.temperature(
-            tr(
+        let present = |fans: [u8; 2]| -> Vec<u8> {
+            fans.into_iter()
+                .filter(|f| inventory.fans.contains(f))
+                .collect()
+        };
+        // The CPU is always expected. A model without GPU items has nothing wrong with it.
+        let has_gpu_sensor = inventory.sensors.contains(&SENSOR_GPU);
+        if !inventory.sensors.contains(&SENSOR_CPU) {
+            reader.missing(tr(
                 "CPU temperature",
                 "temperatura da CPU",
                 "temperatura de la CPU",
-            ),
-            SENSOR_CPU,
-            has_sensor(SENSOR_CPU),
-        );
-        let gpu_c = reader.temperature(
-            tr(
-                "GPU temperature",
-                "temperatura da GPU",
-                "temperatura de la GPU",
-            ),
-            SENSOR_GPU,
-            has_sensor(SENSOR_GPU),
-        );
+            ));
+        }
+        let cpu_c = if !inventory.sensors.contains(&SENSOR_CPU) {
+            None
+        } else {
+            reader.temperature(
+                tr(
+                    "CPU temperature",
+                    "temperatura da CPU",
+                    "temperatura de la CPU",
+                ),
+                SENSOR_CPU,
+            )
+        };
+        let gpu_c = has_gpu_sensor
+            .then(|| {
+                reader.temperature(
+                    tr(
+                        "GPU temperature",
+                        "temperatura da GPU",
+                        "temperatura de la GPU",
+                    ),
+                    SENSOR_GPU,
+                )
+            })
+            .flatten();
         let cpu_rpm = reader.speed(
             tr("CPU fan", "ventoinha da CPU", "ventilador de la CPU"),
-            CPU_FAN,
-            has_fan(CPU_FAN),
+            &present(CPU_FANS),
         );
-        let gpu_rpm = reader.speed(
-            tr("GPU fan", "ventoinha da GPU", "ventilador de la GPU"),
-            GPU_FAN,
-            has_fan(GPU_FAN),
-        );
+        let gpu_fans = present(GPU_FANS);
+        let gpu_rpm = (!gpu_fans.is_empty())
+            .then(|| {
+                reader.speed(
+                    tr("GPU fan", "ventoinha da GPU", "ventilador de la GPU"),
+                    &gpu_fans,
+                )
+            })
+            .flatten();
         let profile = reader
             .value(
                 tr("profile", "perfil", "perfil"),
@@ -161,8 +229,10 @@ impl Reading {
                 |v| v & !0x1FF == 0,
             )
             .map(|v| Profile::from_code((v & 0xFF) as u8));
-        let g_mode = reader
-            .value("G-Mode", Query::GMode, 0, |v| v <= 1)
+        let g_mode = inventory
+            .has_g_mode
+            .then(|| reader.value("G-Mode", Query::GMode, 0, |v| v <= 1))
+            .flatten()
             .map(|v| v == 1);
         Reading {
             cpu_c,
@@ -207,23 +277,27 @@ impl Reader<'_> {
         }
     }
 
-    fn temperature(&mut self, name: &'static str, sensor: u8, exists: bool) -> Option<u8> {
-        if !exists {
-            self.failures.push((name, ReadError::NotPresent));
-            return None;
-        }
+    fn temperature(&mut self, name: &'static str, sensor: u8) -> Option<u8> {
         self.value(name, Query::Temperature, sensor, |v| {
             TEMPERATURES.contains(&v)
         })
         .map(|v| v as u8)
     }
 
-    fn speed(&mut self, name: &'static str, fan: u8, exists: bool) -> Option<u16> {
-        if !exists {
-            self.failures.push((name, ReadError::NotPresent));
-            return None;
+    fn missing(&mut self, name: &'static str) {
+        self.failures.push((name, ReadError::NotPresent));
+    }
+
+    /// With two fans, the slowest one counts: the other must not hide it.
+    /// If any of them fails, there is no reading.
+    fn speed(&mut self, name: &'static str, fans: &[u8]) -> Option<u16> {
+        if fans.is_empty() {
+            self.missing(name);
         }
-        self.value(name, Query::Speed, fan, |v| v <= SPEED_LIMIT)
-            .map(|v| v as u16)
+        let speeds: Option<Vec<u32>> = fans
+            .iter()
+            .map(|&fan| self.value(name, Query::Speed, fan, |v| v <= SPEED_LIMIT))
+            .collect();
+        speeds?.into_iter().min().map(|v| v as u16)
     }
 }

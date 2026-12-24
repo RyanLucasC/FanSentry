@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Lightweight temperature and fan monitor for the Dell G15 5515, with a stuck fan alert.</p>
+<p align="center">Lightweight temperature and fan monitor for Dell G and Alienware laptops.</p>
 
 <p align="center">
   <a href="https://github.com/RyanLucasC/FanSentry/releases/latest"><b>Download for Windows</b></a>
@@ -22,10 +22,9 @@
 
 - Shows the temperature and fan speed of the CPU and the graphics card.
 - Stays in the Windows tray. The window only opens when you click the icon.
-- Warns you when the CPU is hot and its fan does not speed up.
-- Warns you when readings stop arriving, instead of leaving old numbers on screen.
+- Tells you when something needs attention, and stays quiet the rest of the time.
 - Keeps a size-limited CSV history that opens in Excel.
-- Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and the buttons in the window switch it.
+- Works in English, Brazilian Portuguese and Spanish. It follows the Windows language, and you can change it in Settings.
 
 FanSentry is **read-only**. It does not change fan speed, thermal profile or G-Mode. It uses no network, collects no data and installs no driver.
 
@@ -33,14 +32,35 @@ FanSentry is **read-only**. It does not change fan speed, thermal profile or G-M
 
 | | |
 |---|---|
-| Laptop | Tested only on the **Dell G15 5515**, BIOS 1.32.0. Other models may show no readings |
+| Laptop | Tested on the **Dell G15 5515**, BIOS 1.32.0. See [other models](#other-models) |
 | System | Windows 11, 64-bit |
 | Permission | Administrator, because Windows only allows this reading that way |
 | Memory | About 32 MB for the tray and 39 MB for the window, measured on the laptop |
 
-- The stuck fan alert was tested in simulation, not with a fan that was really stuck.
-- The graphics card fan is shown, but it does not raise a stuck fan alert yet.
-- FanSentry does not replace the laptop's own heat protection. If it gets too hot, shut it down.
+FanSentry does not replace the laptop's own heat protection. If it gets too hot, shut it down.
+
+<details>
+<summary>What if a fan does not speed up?</summary>
+
+On the G15 5515, if the CPU stays at 85 °C or more with its fan below 3,000 RPM for 20 seconds, FanSentry shows an alert with what to do: save your work, shut down, unplug the charger and hold the power button for 30 seconds.
+
+On other models the limit is 40% of the maximum speed the laptop reports. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
+
+This alert was tested in simulation, not with a fan that was really stuck. The graphics card fan is shown, but does not raise this alert yet. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
+
+</details>
+
+## Other models
+
+FanSentry asks the laptop which fans, sensors and profiles it has, so it should also read other models with Dell's AWCC interface. The [Linux driver](https://docs.kernel.org/wmi/devices/alienware-wmi.html) for the same interface lists the Dell G15, G16, G3 and G5, and the Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 and Aurora.
+
+**Only the G15 5515 was tested on real hardware.** The others were tested in simulation. Models with two CPU or GPU fans show the slowest one of each pair.
+
+Have one of them? Run this in a PowerShell window opened as administrator and send the result in a [model report](https://github.com/RyanLucasC/FanSentry/issues/new?template=model-report.yml):
+
+```powershell
+& "C:\Program Files\FanSentry\fansentry.exe" status
+```
 
 ## Install
 
@@ -74,7 +94,7 @@ The history stays in `%LOCALAPPDATA%\FanSentry`. Delete that folder if you do no
 The simulator runs on any Windows 11 PC, without administrator rights:
 
 ```powershell
-.\fansentry-tray.exe --simulate stuck
+.\fansentry-tray.exe --simulate load
 ```
 
 Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent` and `faulty`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
@@ -103,7 +123,7 @@ Protections, known limits and sources are in [docs/SECURITY.md](docs/SECURITY.md
 
 ## What is next
 
-Switching between Balanced and G-Mode, with stuck fan protection. After that, a fan curve and keyboard lights. Details are in the [plan](PLAN.md).
+Switching between Balanced and G-Mode. After that, a fan curve and keyboard lights. Details are in the [plan](PLAN.md).
 
 ## License
 
