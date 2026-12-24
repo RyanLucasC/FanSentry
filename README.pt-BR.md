@@ -18,25 +18,37 @@
 
 ![Janela do FanSentry com dados simulados](docs/screenshots/window-pt.png)
 
+## Por que existe
+
+O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz muita coisa. Para quem só quer acompanhar temperatura e ventoinhas, ele é pesado. O FanSentry faz essa parte sem atrapalhar.
+
+| Em segundo plano | FanSentry | Alienware Command Center |
+|---|---|---|
+| Memória | **4 MB** | pelo menos 340 MB |
+| Espaço em disco | **16 MB** | 1,1 GB |
+
+Medido em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry ficou em 4 MB e o Command Center variou de 343 a 956 MB. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também controla as ventoinhas e os perfis térmicos.
+
 ## O que faz
 
-- Mostra a temperatura e a rotação do processador e da placa de vídeo.
-- Fica na bandeja do Windows. A janela só abre quando você clica no ícone.
-- Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
-- Guarda um histórico em CSV, que abre no Excel, com tamanho limitado.
-- Funciona em português, inglês e espanhol. Segue o idioma do Windows, e você pode trocar em Configurações.
-- Resume as últimas 24 horas: temperatura máxima, média e tempo em cada faixa.
-- Ocupa a tela inteira pelo botão do canto ou com F11.
-- Tem uma janela compacta que fica por cima, para jogos em janela ou sem borda.
-- Pode mostrar a temperatura no ícone da bandeja e deixar o número dourado quando o processador esquenta demais, sem notificação para atrapalhar o jogo.
-- Mostra quanto do processador, da placa de vídeo e da memória está em uso, também na janela compacta. Só lê isso com a janela aberta e não minimizada, e não guarda no histórico.
-- Colore o teclado do notebook por zonas, com roda de cores, doze cores prontas, valores RGB e brilho. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
-- Tem sete efeitos para o teclado: fixo, respiração, piscar, duas cores, ciclo de cores, arco-íris pelas zonas e calor do processador. São três velocidades, nunca mais rápidas que uma troca por segundo.
-- Apaga as luzes do teclado em um clique, diminui ou apaga na bateria e guarda até quatro temas com nome.
-- Troca a luz do teclado, o modo de energia do Windows e a janela compacta quando abre um jogo que você escolheu, e desfaz tudo depois.
-- Mostra a temperatura em °C ou °F, em cores claras ou escuras.
+- **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel.
+- **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
+- **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
+- **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
+- **Discreto:** fica perto do relógio, com janela compacta para jogos e tela cheia com F11.
+- **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
+- **Três idiomas:** português, inglês e espanhol.
 
 O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil nem o G-Mode. Ele só muda a luz do teclado e o modo de energia do Windows, e só se você escolher. Não usa internet, não coleta dados e não instala driver.
+
+## Como foi feito
+
+1. **Estudo e plano.** O trabalho começou por como o Windows lê os sensores da Dell, o que outros programas fazem e quais chamadas são seguras. O resultado é o [plano, em inglês](PLAN.md), com regras de segurança escritas antes do código.
+2. **Simulação primeiro.** Um notebook simulado reproduz calor, ventoinha travada e sensores que param de responder, para testar falhas sem risco.
+3. **Notebook real.** Depois, os sensores, as zonas e as cores do teclado foram conferidos no Dell G15 5515.
+4. **Conferência automática.** Mais de 130 testes rodam no GitHub Actions a cada mudança. O GitHub também monta cada download e assina uma prova da origem.
+
+É escrito em Rust, com a janela em [Slint](https://slint.dev), usando Claude Code como ferramenta.
 
 ## Antes de instalar
 
@@ -45,7 +57,6 @@ O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil ne
 | Notebook | Testado no **Dell G15 5515**, BIOS 1.32.0. Veja [outros modelos](#outros-modelos) |
 | Sistema | Windows 11 de 64 bits |
 | Permissão | Administrador, porque o Windows só libera esta leitura assim |
-| Memória | Cerca de 32 MB na bandeja e 39 MB na janela, medidos no notebook |
 
 O FanSentry não substitui a proteção de calor do notebook. Se ele esquentar demais, desligue.
 
