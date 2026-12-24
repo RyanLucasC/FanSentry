@@ -3,6 +3,7 @@ name = "fansentry-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 build = "build.rs"
 
@@ -26,6 +27,6 @@ windows = { version = "0.101.0", features = [
 [build-dependencies]
 slint-build = "1.19"
 
-# Uma consulta ao Windows (animações ligadas?) precisa de `unsafe`. Não acessa o hardware.
+# One Windows query (are animations on?) needs `unsafe`. Does not touch the hardware.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

@@ -1,0 +1,312 @@
+import { AboutSlint, Palette } from "std-widgets.slint";
+
+export struct Dot { radius: float, degrees: float, size: float, lit: bool, strength: float }
+
+export global Lang {
+    in property <int> id;
+    pure public function t(en: string, pt: string, es: string) -> string {
+        id == 1 ? pt : id == 2 ? es : en
+    }
+}
+
+global Theme {
+    in property <bool> dark: Palette.color-scheme != ColorScheme.light;
+    out property <color> page: dark ? #121314 : #eeefed;
+    out property <color> card: dark ? #1c1d1f : #ffffff;
+    out property <color> raised: dark ? #2a2c2f : #e6e7e4;
+    out property <color> line: dark ? #2c2e31 : #e0e1de;
+    out property <color> control: dark ? #55585d : #8b8e92;
+    out property <color> text: dark ? #f4f4f2 : #121314;
+    out property <color> muted: dark ? #b3b5b8 : #54575b;
+    out property <color> faint: dark ? #96999d : #65686c;
+    out property <color> gold: dark ? #e9b44c : #8a5a00;
+    out property <color> gold-mark: dark ? #e9b44c : #bd8420;
+    out property <color> alert: dark ? #ff5147 : #c1121f;
+    out property <color> alert-page: dark ? #3a1a1a : #ffe4e2;
+    out property <color> dot: dark ? #a4a7ab : #6d7074;
+}
+
+component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 20px;
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    callback activated;
+    width: label.preferred-width + 34px;
+    height: 34px;
+    border-radius: self.height / 2;
+    border-width: focus-area.has-focus ? 2px : 1px;
+    border-color: focus-area.has-focus ? Theme.text : Theme.control;
+    background: touch.has-hover ? Theme.raised : transparent;
+    animate background { duration: 160ms; }
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.activated(); }
+    label := Label { text: root.text; }
+    focus-area := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.activated(); } }
+}
+
+component Mark inherits Rectangle {
+    width: 26px;
+    height: 26px;
+    accessible-role: image;
+    accessible-label: "FanSentry";
+    Path {
+        viewbox-width: 64; viewbox-height: 64;
+        fill: Theme.text;
+        commands: "M63 7H33C19 7 14.5 15 11.5 26L2 58C12 41 19 23 35 23H48Z";
+    }
+    Path {
+        viewbox-width: 64; viewbox-height: 64;
+        fill: Theme.gold-mark;
+        commands: "M54 29H38C27 29 21 38 13 57C23 48 30 44 38 44H41Z";
+    }
+}
+
+// Number that runs up to the new value. Without a reading, shows a dash.
+component Degrees inherits HorizontalLayout {
+    in property <int> value;
+    in property <bool> animated;
+    in property <length> size;
+    property <float> displayed: value;
+    animate displayed { duration: root.animated ? 600ms : 0ms; easing: ease-out; }
+    alignment: center;
+    spacing: 4px;
+    Label {
+        text: root.value > 0 ? round(root.displayed) : "–";
+        font-size: root.size;
+        font-weight: 300;
+    }
+    if root.value > 0: VerticalLayout {
+        padding-top: root.size * 0.22;
+        alignment: start;
+        Label { text: "°C"; color: Theme.muted; font-size: root.size * 0.36; }
+    }
+}
+
+export component MainWindow inherits Window {
+    in property <string> window-title: "FanSentry";
+    in property <string> version;
+    in property <string> headline;
+    in property <string> detail;
+    in property <string> profile;
+    in property <bool> stuck;
+    in property <int> cpu-c;
+    in property <int> gpu-c;
+    in property <int> cpu-rpm: -1;
+    in property <string> cpu-speed;
+    in property <string> gpu-speed;
+    in property <[Dot]> dots;
+    in property <[float]> bars;
+    in property <string> chart;
+    in property <bool> animated;
+    in property <bool> shown: true;
+    callback language-clicked(int);
+    // Each language by its own name, for whoever does not understand the current one.
+    property <[string]> languages: ["English", "Português", "Español"];
+    property <int> first-other: Lang.id == 0 ? 1 : 0;
+    property <int> second-other: Lang.id == 2 ? 1 : 2;
+    property <angle> spin;
+    property <bool> about-open;
+    property <color> lit-color: stuck ? Theme.alert : cpu-rpm < 0 ? Theme.dot : Theme.gold;
+
+    title: window-title;
+    background: Theme.page;
+    default-font-family: "Segoe UI Variable";
+    width: 800px;
+    height: 644px;
+
+    // 25 frames per second are enough for a slow spin and cost little.
+    Timer {
+        interval: 40ms;
+        running: root.animated && root.shown && !root.about-open && root.cpu-rpm > 0;
+        triggered => { root.spin = mod(root.spin + 1.6deg * root.cpu-rpm / 1700, 360deg); }
+    }
+
+    VerticalLayout {
+        padding: 22px;
+        padding-bottom: 14px;
+        spacing: 14px;
+        alignment: start;
+
+        HorizontalLayout {
+            height: 52px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center;
+                Mark { }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label {
+                    text: root.headline;
+                    font-size: 26px;
+                    font-weight: 350;
+                    accessible-role: text;
+                }
+                if root.detail != "": Label { text: root.detail; color: Theme.muted; overflow: elide; }
+            }
+            if root.profile != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.card;
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 16px;
+                        spacing: 6px;
+                        Label { text: Lang.t("Profile", "Perfil", "Perfil"); color: Theme.muted; vertical-alignment: center; }
+                        Label { text: root.profile; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        if root.stuck: Rectangle {
+            height: 160px;
+            border-radius: 20px;
+            background: Theme.alert-page;
+            accessible-role: text;
+            accessible-label: Lang.t("Save your work now. ", "Salve seu trabalho agora. ", "Guarda tu trabajo ahora. ") + root.detail;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 3px;
+                alignment: center;
+                Label { text: Lang.t("Save your work now", "Salve seu trabalho agora", "Guarda tu trabajo ahora"); font-size: 16px; font-weight: 600; }
+                Label { text: Lang.t("If the fan does not speed up:", "Se a rotação não subir:", "Si el ventilador no acelera:"); color: Theme.muted; }
+                Label { text: Lang.t("1. Shut down the laptop and unplug the charger.", "1. Desligue o notebook e tire o carregador da tomada.", "1. Apaga el portátil y desconecta el cargador."); }
+                Label { text: Lang.t("2. Hold the power button for 30 seconds.", "2. Segure o botão de ligar por 30 segundos.", "2. Mantén pulsado el botón de encendido 30 segundos."); }
+                Label { text: Lang.t("3. Turn it back on and check the fan speed here.", "3. Ligue de novo e confira a rotação aqui.", "3. Enciéndelo de nuevo y comprueba aquí la velocidad."); }
+            }
+        }
+
+        HorizontalLayout {
+            height: 316px;
+            spacing: 14px;
+            Card {
+                width: 392px;
+                for p in root.dots: Rectangle {
+                    property <angle> a: p.degrees * 1deg + root.spin;
+                    width: p.size * 2px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    x: parent.width / 2 + p.radius * 1px * cos(self.a) - self.width / 2;
+                    y: parent.height / 2 + p.radius * 1px * sin(self.a) - self.height / 2;
+                    background: (p.lit ? root.lit-color : root.stuck ? Theme.alert : Theme.dot).with-alpha(p.strength);
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label { text: Lang.t("CPU", "Processador", "Procesador"); color: Theme.muted; horizontal-alignment: center; }
+                    Degrees { value: root.cpu-c; animated: root.animated; size: 60px; }
+                    Label { text: root.cpu-speed; color: Theme.muted; horizontal-alignment: center; }
+                }
+            }
+            VerticalLayout {
+                spacing: 14px;
+                horizontal-stretch: 1;
+                Card {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        alignment: space-between;
+                        Label { text: Lang.t("Graphics card", "Placa de vídeo", "Tarjeta gráfica"); font-weight: 600; }
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Degrees { value: root.gpu-c; animated: root.animated; size: 42px; }
+                            Label { text: root.gpu-speed; color: Theme.muted; vertical-alignment: bottom; }
+                        }
+                    }
+                }
+                Card {
+                    vertical-stretch: 1;
+                    accessible-role: image;
+                    accessible-label: Lang.t("CPU fan over the last 10 minutes. Now: ", "Ventoinha da CPU nos últimos 10 minutos. Agora: ", "Ventilador de la CPU en los últimos 10 minutos. Ahora: ") + root.cpu-speed;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 2px;
+                        Label { text: Lang.t("CPU fan", "Ventoinha da CPU", "Ventilador de la CPU"); font-weight: 600; }
+                        Label { text: Lang.t("Speed over the last 10 minutes", "Rotação nos últimos 10 minutos", "Velocidad en los últimos 10 minutos"); font-size: 12px; color: Theme.faint; }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            for v[i] in root.bars: Rectangle {
+                                x: i * (parent.width - 5px) / 19;
+                                width: 5px;
+                                height: max(5px, parent.height * v);
+                                y: parent.height - self.height;
+                                visible: v > 0;
+                                border-radius: 2.5px;
+                                background: i == 19 ? root.lit-color : Theme.dot.with-alpha(0.55);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.stuck: Card {
+            height: 160px;
+            accessible-role: image;
+            accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
+            Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
+            // Scale from 40 to 100 degrees in 84 px. The line arrives in pixels, in 680 x 84.
+            for t[i] in [100, 70, 40]: Rectangle {
+                x: 20px;
+                y: 46px + i * 42px;
+                width: parent.width - 40px;
+                height: 1px;
+                Label { x: 0; y: -8px; text: t + "°"; font-size: 11px; color: Theme.faint; }
+                Rectangle { x: 36px; width: 680px; background: Theme.line; }
+            }
+            Path {
+                x: 56px; y: 46px;
+                width: 680px; height: 84px;
+                viewbox-width: 680; viewbox-height: 84;
+                commands: root.chart;
+                stroke: Theme.text;
+                stroke-width: 2px;
+            }
+            Label { x: 56px; y: 136px; text: Lang.t("10 min ago", "10 min atrás", "hace 10 min"); font-size: 11px; color: Theme.faint; }
+            Label { x: parent.width - self.width - 20px; y: 136px; text: Lang.t("now", "agora", "ahora"); font-size: 11px; color: Theme.faint; }
+        }
+
+        HorizontalLayout {
+            height: 34px;
+            spacing: 10px;
+            alignment: end;
+            Button { text: root.languages[root.first-other]; activated => { root.language-clicked(root.first-other); } }
+            Button { text: root.languages[root.second-other]; activated => { root.language-clicked(root.second-other); } }
+            Button { text: Lang.t("About", "Sobre", "Acerca de"); activated => { root.about-open = true; } }
+        }
+    }
+
+    if root.about-open: Rectangle {
+        background: Theme.page;
+        TouchArea { }
+        VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            HorizontalLayout { alignment: center; Mark { } }
+            Label { text: "FanSentry " + root.version; font-size: 28px; font-weight: 350; horizontal-alignment: center; }
+            Label { text: Lang.t("Temperature and fan monitor for the Dell G15 5515.\nUnofficial project. MIT license.", "Monitor de temperatura e ventoinhas para o Dell G15 5515.\nProjeto não oficial. Licença MIT.", "Monitor de temperatura y ventiladores para el Dell G15 5515.\nProyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
+            HorizontalLayout { alignment: center; AboutSlint { width: 220px; height: 130px; } }
+            HorizontalLayout { alignment: center; Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.about-open = false; } } }
+        }
+    }
+}

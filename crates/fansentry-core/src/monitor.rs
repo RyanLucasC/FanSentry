@@ -1,174 +1,185 @@
-//! Leitura em segundo plano, para a bandeja e a janela. Só entrega retratos.
+//! Background reading for the tray and the window. It only delivers snapshots.
 
-use crate::{Detector, Erro, Estado, Fonte, Historico, Inventario, Leitura};
+use crate::{tr, trf, Detector, History, Inventory, ReadError, Reading, Source, State};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-const INTERVALO: Duration = Duration::from_secs(2);
-/// Depois de acordar, o firmware leva um tempo para voltar a responder direito.
-const DESCANSO: Duration = Duration::from_secs(10);
+const INTERVAL: Duration = Duration::from_secs(2);
+/// After waking up, the firmware needs a moment before it answers properly.
+const SETTLE: Duration = Duration::from_secs(10);
 
-/// Enquanto não conecta, de quanto em quanto tempo repete o aviso de falha.
-const SEM_CONEXAO: Duration = Duration::from_secs(10);
-/// Se o Windows desistir de dormir, volta a ler sozinho depois disso.
-const SONO_MAXIMO: Duration = Duration::from_secs(30);
-/// Silêncio maior que isso significa que o monitor parou. Quem mostra os dados precisa avisar.
-pub const SILENCIO: Duration = Duration::from_secs(60);
+/// While not connected, how often the failure is reported again.
+const NOT_CONNECTED: Duration = Duration::from_secs(10);
+/// If Windows gives up on sleeping, reading resumes by itself after this.
+const MAX_SLEEP: Duration = Duration::from_secs(30);
+/// A longer silence means the monitor stopped. Whoever shows the data must say so.
+pub const SILENCE: Duration = Duration::from_secs(60);
 
-pub enum Ordem {
-    Suspender,
-    Retomar,
-    Encerrar,
+pub enum Control {
+    Suspend,
+    Resume,
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Retrato {
-    pub leitura: Leitura,
-    pub estado: Estado,
-    pub problema: Option<String>,
+pub struct Snapshot {
+    pub reading: Reading,
+    pub state: State,
+    pub problem: Option<String>,
 }
 
-impl Retrato {
-    pub fn inicial() -> Retrato {
-        Retrato {
-            leitura: Leitura::default(),
-            estado: Estado::Normal,
-            problema: Some("Conectando...".into()),
+impl Snapshot {
+    pub fn initial() -> Snapshot {
+        Snapshot {
+            reading: Reading::default(),
+            state: State::Normal,
+            problem: Some(tr("Connecting...", "Conectando...", "Conectando...").into()),
         }
     }
 }
 
-/// Vigia o próprio monitor: se ele parar, os últimos números não podem continuar na tela como atuais.
-pub struct Vigia {
-    ultimo: Instant,
-    batida: Instant,
+/// Watches the monitor itself: if it stops, the last numbers must not stay on screen as current.
+pub struct Watchdog {
+    last: Instant,
+    beat: Instant,
 }
 
-impl Default for Vigia {
-    fn default() -> Vigia {
-        Vigia {
-            ultimo: Instant::now(),
-            batida: Instant::now(),
+impl Default for Watchdog {
+    fn default() -> Watchdog {
+        Watchdog {
+            last: Instant::now(),
+            beat: Instant::now(),
         }
     }
 }
 
-impl Vigia {
-    pub fn chegou(&mut self, agora: Instant) {
-        self.ultimo = agora;
+impl Watchdog {
+    pub fn heard(&mut self, now: Instant) {
+        self.last = now;
     }
 
-    /// Chamar a cada poucos segundos. Devolve o aviso quando o monitor está mudo.
-    pub fn conferir(&mut self, agora: Instant) -> Option<Retrato> {
-        // Se a própria conferência atrasou, foi o notebook que dormiu, não o monitor.
-        if agora.saturating_duration_since(self.batida) > SONO_MAXIMO {
-            self.ultimo = agora;
+    /// Call every few seconds. Returns the alert when the monitor has gone silent.
+    pub fn check(&mut self, now: Instant) -> Option<Snapshot> {
+        // If this very check was late, the laptop was asleep, not the monitor.
+        if now.saturating_duration_since(self.beat) > MAX_SLEEP {
+            self.last = now;
         }
-        self.batida = agora;
-        (agora.saturating_duration_since(self.ultimo) > SILENCIO).then(|| Retrato {
-            leitura: Leitura::default(),
-            estado: Estado::SemLeitura,
-            problema: Some("o monitor parou; feche e abra o FanSentry".into()),
+        self.beat = now;
+        (now.saturating_duration_since(self.last) > SILENCE).then(|| Snapshot {
+            reading: Reading::default(),
+            state: State::NoReading,
+            problem: Some(
+                tr(
+                    "the monitor stopped; close FanSentry and open it again",
+                    "o monitor parou; feche e abra o FanSentry",
+                    "el monitor se detuvo; cierra FanSentry y ábrelo de nuevo",
+                )
+                .into(),
+            ),
         })
     }
 }
 
-pub type Conectar = Box<dyn FnMut() -> Result<Box<dyn Fonte>, Erro> + Send>;
+pub type Connect = Box<dyn FnMut() -> Result<Box<dyn Source>, ReadError> + Send>;
 
-/// `passado` traz leituras recentes com a idade de cada uma, da mais antiga para a mais nova.
-/// Roda até receber `Encerrar` ou até o dono das ordens sumir.
-pub fn rodar(
-    mut conectar: Conectar,
-    caminho: Option<PathBuf>,
-    hora: fn() -> String,
-    passado: &[(Duration, Leitura)],
-    ordens: Receiver<Ordem>,
-    entregar: impl Fn(Retrato),
+/// `past` holds recent readings with the age of each one, oldest first.
+/// Runs until it receives `Stop` or the owner of the controls goes away.
+pub fn run(
+    mut connect: Connect,
+    path: Option<PathBuf>,
+    timestamp: fn() -> String,
+    past: &[(Duration, Reading)],
+    controls: Receiver<Control>,
+    deliver: impl Fn(Snapshot),
 ) {
-    let inicio = Instant::now();
+    let began = Instant::now();
     let mut detector = Detector::default();
-    let base = passado.first().map_or(Duration::ZERO, |(idade, _)| *idade);
-    for (idade, leitura) in passado {
-        detector.observar(base.saturating_sub(*idade), leitura);
+    let base = past.first().map_or(Duration::ZERO, |(age, _)| *age);
+    for (age, reading) in past {
+        detector.observe(base.saturating_sub(*age), reading);
     }
-    let mut aberta: Option<(Box<dyn Fonte>, Inventario)> = None;
-    let mut historico = None;
-    // Cada tentativa pode deixar uma thread presa no Windows: o intervalo dobra, até meia hora.
-    let (mut tentativas, mut proxima, mut motivo) = (0u32, Duration::ZERO, Erro::SemResposta);
+    let mut opened: Option<(Box<dyn Source>, Inventory)> = None;
+    let mut history = None;
+    // Each attempt may leave a thread stuck inside Windows: the pause doubles, up to half an hour.
+    let (mut attempts, mut next_try, mut reason) = (0u32, Duration::ZERO, ReadError::NoReply);
     loop {
-        if aberta.is_none() && inicio.elapsed() >= proxima {
-            let nova = conectar().and_then(|mut f| {
-                let i = Inventario::descobrir(f.as_mut())?;
+        if opened.is_none() && began.elapsed() >= next_try {
+            let new = connect().and_then(|mut f| {
+                let i = Inventory::discover(f.as_mut())?;
                 Ok((f, i))
             });
-            match nova {
+            match new {
                 Ok(c) => {
-                    aberta = Some(c);
-                    tentativas = 0;
+                    opened = Some(c);
+                    attempts = 0;
                 }
                 Err(e) => {
-                    let pausa = SEM_CONEXAO * 2u32.pow(tentativas.min(8));
-                    proxima = inicio.elapsed() + pausa.min(Duration::from_secs(1_800));
-                    tentativas += 1;
-                    motivo = e;
+                    let pause = NOT_CONNECTED * 2u32.pow(attempts.min(8));
+                    next_try = began.elapsed() + pause.min(Duration::from_secs(1_800));
+                    attempts += 1;
+                    reason = e;
                 }
             }
         }
-        let (leitura, mut espera) = match &mut aberta {
-            Some((fonte, inventario)) => (Leitura::obter(fonte.as_mut(), inventario), INTERVALO),
+        let (reading, mut wait) = match &mut opened {
+            Some((source, inventory)) => (Reading::take(source.as_mut(), inventory), INTERVAL),
             None => (
-                Leitura {
-                    falhas: vec![("conexão", motivo.clone())],
-                    ..Leitura::default()
+                Reading {
+                    failures: vec![(tr("connection", "conexão", "conexión"), reason.clone())],
+                    ..Reading::default()
                 },
-                SEM_CONEXAO,
+                NOT_CONNECTED,
             ),
         };
-        let estado = detector.observar(base + inicio.elapsed(), &leitura);
-        let gravou = gravar(&mut historico, caminho.as_ref(), &hora(), &leitura, estado);
-        let problema = match (leitura.falhas.first(), gravou) {
-            (Some((nome, e)), _) => Some(format!("{nome}: {e}")),
-            (None, Err(e)) => Some(format!("histórico não gravado: {e}")),
+        let state = detector.observe(base + began.elapsed(), &reading);
+        let recorded = record(&mut history, path.as_ref(), &timestamp(), &reading, state);
+        let problem = match (reading.failures.first(), recorded) {
+            (Some((name, e)), _) => Some(format!("{name}: {e}")),
+            (None, Err(e)) => Some(trf!(
+                "history not recorded: {e}",
+                "histórico não gravado: {e}",
+                "historial no guardado: {e}"
+            )),
             (None, Ok(())) => None,
         };
-        entregar(Retrato {
-            leitura,
-            estado,
-            problema,
+        deliver(Snapshot {
+            reading,
+            state,
+            problem,
         });
         loop {
-            match ordens.recv_timeout(espera) {
+            match controls.recv_timeout(wait) {
                 Err(RecvTimeoutError::Timeout) => break,
-                Ok(Ordem::Encerrar) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Ordem::Suspender) => espera = SONO_MAXIMO,
-                // O tempo dormindo não conta como ventoinha travada.
-                Ok(Ordem::Retomar) => {
+                Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Control::Suspend) => wait = MAX_SLEEP,
+                // Time asleep does not count as a stuck fan.
+                Ok(Control::Resume) => {
                     detector = Detector::default();
-                    proxima = Duration::ZERO;
-                    espera = DESCANSO;
+                    next_try = Duration::ZERO;
+                    wait = SETTLE;
                 }
             }
         }
     }
 }
 
-/// Uma falha ao gravar não para o monitoramento; a próxima volta tenta abrir de novo.
-fn gravar(
-    historico: &mut Option<Historico>,
-    caminho: Option<&PathBuf>,
-    hora: &str,
-    leitura: &Leitura,
-    estado: Estado,
+/// A failure to record does not stop monitoring; the next round tries to open the file again.
+fn record(
+    history: &mut Option<History>,
+    path: Option<&PathBuf>,
+    timestamp: &str,
+    reading: &Reading,
+    state: State,
 ) -> std::io::Result<()> {
-    let Some(caminho) = caminho else {
+    let Some(path) = path else {
         return Ok(());
     };
-    let mut h = match historico.take() {
+    let mut h = match history.take() {
         Some(h) => h,
-        None => Historico::abrir(caminho)?,
+        None => History::open(path)?,
     };
-    h.gravar(hora, leitura, estado)?;
-    *historico = Some(h);
+    h.record(timestamp, reading, state)?;
+    *history = Some(h);
     Ok(())
 }

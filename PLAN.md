@@ -1,0 +1,188 @@
+# FanSentry: plan
+
+Lightweight open source temperature and fan monitor for the Dell G15 5515. Later, thermal profile switching with stuck fan protection.
+
+**Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Protections are in `docs/SECURITY.md`.
+
+Name search on 2026-12-24: no program called FanSentry on the web or on GitHub. The Brazilian trademark office (INPI) was not checked yet (there is a software company called Sentry).
+
+## 1. Goal
+
+- Show temperature and fan speed using little memory and CPU.
+- Warn when the fans get stuck.
+- Offer the main Alienware Command Center features (section 10), one at a time and with protection.
+
+**Out of scope:** overclocking, custom driver, direct access to the fan chip (EC), telemetry and network access.
+
+No program can guarantee zero bugs. The goal is that a FanSentry failure never makes cooling worse.
+
+## 2. What we know about the laptop
+
+Measured in November 2026, with BIOS 1.32.0:
+
+| Item | Value |
+|---|---|
+| Interface | WMI `root\WMI`, class `AWCCWmiMethodFunction` (requires administrator) |
+| Fans | `0x32` (CPU) and `0x33` (GPU) |
+| Sensors | `0x01` (CPU) and `0x06` (GPU) |
+| Profiles | Only `0x97` (Balanced). G-Mode is `0xAB` and is not listed |
+| Custom profile | `0x00`, used by AWCC |
+| G-Mode | 5,000 / 4,700 RPM within 10 s |
+| Balanced under load | 3,100 to 3,400 RPM, rises slowly |
+| AWCC Custom under load | 4,100 / 3,700 RPM within 10 s |
+| **Stuck** | 2,800 / 2,500 RPM fixed, with the CPU at 91 °C |
+
+Restarting did not free the fans. Shutting down, unplugging the charger and holding the power button for 30 s did. Other owners freed theirs by toggling G-Mode, but that was not tested on this laptop.
+
+## 3. Stack
+
+| Part | Choice | Reason |
+|---|---|---|
+| Language | Stable Rust, MSVC target | Light, no runtime |
+| WMI | `windows` crate (Microsoft) | Direct access, without PowerShell |
+| Window | Slint 1.x | Native screens, no embedded browser, software rendering. Royalty-free license (requires crediting Slint in "About"); our code stays MIT |
+| Tray | `windows` crate, directly | No other dependency needed |
+| Settings | Windows registry, current user | A single value: the language |
+| History | Size-limited CSV | Opens in Excel, no database |
+| Tests | `cargo test` + simulated hardware | Tests failures without touching the laptop |
+| CI | GitHub Actions on Windows | Tests every change and builds the download |
+
+## 4. Structure
+
+```
+fansentry/
+  crates/
+    fansentry-core/   plain rules: readings, validation, stuck fan detector, language
+    fansentry-wmi/    the only part that talks to the hardware
+    fansentry-sim/    simulated laptop for tests
+    fansentry-cli/    terminal command
+    fansentry-tray/   tray icon
+    fansentry-ui/     Slint window, opened by the tray in another process
+  docs/               security, brand and screenshots
+```
+
+The core depends on a reading interface (`trait`), not on WMI. So the same tests run on the simulator.
+
+## 5. Safety rules
+
+1. **Read-only up to Stage 3.** The code has a closed list of allowed method + operation pairs:
+   - `Thermal_Information`: `0x02`, `0x03`, `0x04`, `0x05`, `0x09`, `0x0B`, `0x0C`
+   - `GameShiftStatus`: only `0x02`. **Operation `0x01` of the same method toggles G-Mode**, so allowing by method name is not enough.
+   - `Thermal_Control`: does not exist in the code.
+2. **Validate every reading.** `0xFFFFFFFF` is an error. Impossible values show as "no reading", never as a number.
+3. **Profiles come from the firmware.** Never assume `0xA0` exists.
+4. **Errors are shown to the user.** No failure is silently ignored.
+5. **Time limit** on WMI calls, outside the UI thread.
+6. **Unknown model:** always read-only.
+
+## 6. Stuck fan detector
+
+Initial values, to be calibrated with the real history:
+
+- **Suspected:** CPU at 85 °C or more **and** CPU fan below 3,000 RPM for 20 s. Once suspected, only cooling below 80 °C or the fan speeding up restarts the count.
+- **Not stuck:** fan stopped while the laptop is cool.
+- **No reading** for several attempts also raises an alert.
+
+For now it **only warns and records**. It fixes nothing.
+
+## 7. Stages
+
+### Stage 1: terminal reading
+- [x] Core, simulator and tests first
+- [x] `fansentry status` and `fansentry record`, on the simulator and on the laptop
+- [x] Compare with AWCC, idle and under load (CPU only; a game is still missing)
+
+Measured on 2026-12-24, with the AWCC Custom profile:
+
+| Situation | FanSentry | AWCC |
+|---|---|---|
+| Light use | CPU 70 °C, GPU 55 °C, 3,800 / 3,300 RPM | 70 °C, 55 °C, 90% / 84% |
+| CPU under load | CPU 91 °C, GPU 59 °C, 3,800 / 3,200 RPM | 91 °C, 59 °C, 90% / 82% |
+
+The firmware reports maximums of 4,200 / 3,900 RPM, and AWCC computes its percentage from them. G-Mode goes beyond that (5,000 / 4,700).
+
+### Stage 2: tray
+- [x] Temperature and speed in the tray, alerts and history, on the simulator and on the laptop (stuck fan alert only on the simulator)
+- [ ] Handle suspend, resume and screen lock (tested with simulated messages; a real suspend is missing)
+- [x] Simulated week: 302,400 readings, 56 stuck fans reported within 30 s, no false alarm (`crates/fansentry-sim/tests/week.rs`)
+- [ ] One day of use alongside AWCC, with a game and a suspend
+
+Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of which 3.4 MB are private to the program.
+
+### Stage 3: window
+- [x] Home screen in Slint, still read-only (simulator and laptop)
+- [x] Animations paused while the window is minimized (0 ms of CPU in 5 s)
+- [x] English, Brazilian Portuguese and Spanish, following Windows, with buttons to switch
+- [ ] Respect the Windows option to reduce animations (done, not verified)
+
+### Stage 4: modes, only after the maintainer's approval
+- [ ] Balanced and G-Mode, checking the result after each switch
+- [ ] No command while AWCC is open
+- [ ] Watchdog in a separate process, which turns G-Mode on if a fan gets stuck or the main program dies
+- [ ] Go back to a factory profile before closing AWCC
+- [ ] Test on the simulator, then on the laptop, with the maintainer present
+
+**Known limit:** if Dell's own interface stops replying, the watchdog cannot act either. In that case it warns to shut down.
+
+### Stage 5: custom curve, the riskiest part
+- [ ] A new approval, after Stage 4 has run well for at least two weeks
+- [ ] A minimum speed the curve never goes below, calibrated on the laptop
+- [ ] Back to Balanced on exit, suspend, screen lock or error
+
+### Stage 6: lights, games and extras
+- [ ] Keyboard lights (`187C:0550`): find out how many zones the 5515 has
+- [ ] Per-game rules, G key and Windows power mode along with the profile
+- [ ] Temperatures over the game
+
+### Publishing
+- [x] README with risks and tested models
+- [x] Executable built by GitHub Actions, with SHA-256 and provenance attestation
+- [ ] Check the name at INPI
+- [ ] Sign the executable
+
+## 8. Relation to other projects
+
+**No code is copied.** Some ideas came from studying nullware and were rewritten from scratch: direct WMI from Rust and not writing fan speeds. FanSentry differs in taking profiles from the firmware, showing errors, having a simulator and tests from the start, and never disabling Dell services.
+
+## 9. Open source
+
+- **License:** MIT.
+- No code from tcc-g15, which is GPL-3.0.
+- "Dell" and "Alienware" only appear in descriptions, always as "unofficial".
+
+## 10. AWCC features in FanSentry
+
+| AWCC feature | In FanSentry | Stage |
+|---|---|---|
+| Temperature and speed | Home screen, with history | 1 to 3 |
+| Thermal profiles and G-Mode | Three modes in one click: Balanced, G-Mode and Custom | 4 and 5 |
+| Fan curve | Editor with a safe minimum | 5 |
+| Lights (AlienFX) | Color per zone and brightness | 6 |
+| Library and per-game profiles | List of rules: game and mode | 6 |
+| In-game information (overlay) | Temperature and speed | 6 |
+| Power | Optional switch of the Windows power mode | 6 |
+| Overclocking | **No:** high risk and little gain on a laptop that already runs hot | – |
+| Macros and Alienware peripherals | **No** | – |
+| Stuck fan alert | **New** | 2 |
+
+## 11. Languages
+
+English, Brazilian Portuguese and Spanish. The history file and the command names are always in English.
+
+## 12. Screens
+
+- **The first screen answers one question:** is the cooling fine?
+- **A problem comes with an action:** the stuck fan alert says what to do.
+- **One accent color (gold) for the current value and another (red) only for a problem.** No neon, gradient or ornament.
+- **Animations have a purpose:** the dial spins with the fan speed and numbers run up to the new value.
+- **Keyboard and screen reader** work on every control.
+
+## References
+
+- https://github.com/seerge/g-helper
+- https://github.com/Rem0o/FanControl.Releases
+- https://github.com/BartoszCichecki/LenovoLegionToolkit
+- https://docs.kernel.org/wmi/devices/alienware-wmi.html
+- https://github.com/T-Troll/alien-tools/issues/485
+- https://github.com/AlexIII/tcc-g15
+- https://github.com/Raiden1718x/nullware

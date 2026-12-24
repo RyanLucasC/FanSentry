@@ -1,22 +1,22 @@
-name: Testes
+name: Tests
 
 on:
   push:
     branches: [main]
   pull_request:
   schedule:
-    - cron: '17 9 * * 1' # toda segunda: falhas novas nas dependências
+    - cron: '17 9 * * 1' # every Monday: new flaws in the dependencies
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: testes-${{ github.ref }}
+  group: tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  testes:
+  tests:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -31,7 +31,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  dependencias:
+  dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

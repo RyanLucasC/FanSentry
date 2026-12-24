@@ -1,249 +1,282 @@
-//! Janela do FanSentry. Só mostra o que o monitor lê.
+//! FanSentry's window. It only shows what the monitor reads.
 
-use fansentry_core::monitor::{self, Conectar, Ordem, Retrato, Vigia};
-use fansentry_core::{recentes, Estado, Leitura, VERSAO};
+use fansentry_core::monitor::{self, Connect, Control, Snapshot, Watchdog};
+use fansentry_core::{recent, tr, trf, Language, Reading, State, VERSION};
 use slint::{ComponentHandle, ModelRc, PlatformError, VecModel};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
-pub mod icone;
+pub mod icon;
 
-mod tela {
+mod ui {
     slint::include_modules!();
 }
-use tela::{Janela, Ponto};
+use ui::{Dot, Lang, MainWindow};
 
-const PERIODO: Duration = Duration::from_secs(600);
-/// Buraco maior que isso interrompe a linha do gráfico em vez de ligar os pontos.
-const BURACO: Duration = Duration::from_secs(15);
-const COLUNAS: usize = 20;
-/// Altura cheia das colunas: um pouco acima do G-Mode.
-const ROTACAO_TOPO: f32 = 5_200.0;
+const PERIOD: Duration = Duration::from_secs(600);
+/// A longer gap breaks the chart line instead of joining the points.
+const GAP: Duration = Duration::from_secs(15);
+const BARS: usize = 20;
+/// Full height of the bars: a little above G-Mode.
+const SPEED_TOP: f32 = 5_200.0;
 
-pub fn titulo(simulado: bool) -> &'static str {
-    if simulado {
-        "FanSentry (simulação)"
+pub fn title(simulated: bool) -> &'static str {
+    if simulated {
+        "FanSentry (simulation)"
     } else {
         "FanSentry"
     }
 }
 
-/// Abre a janela e só volta quando ela fechar. `historico` é o arquivo que a bandeja grava.
-pub fn abrir(
-    conectar: Conectar,
-    historico: Option<PathBuf>,
-    hora: fn() -> String,
-    simulado: bool,
+/// Opens the window and only returns when it closes. `history` is the file the tray records.
+pub fn open(
+    connect: Connect,
+    history: Option<PathBuf>,
+    timestamp: fn() -> String,
+    simulated: bool,
+    save_language: fn(Language),
 ) -> Result<(), PlatformError> {
-    let janela = Janela::new()?;
-    janela.set_titulo(titulo(simulado).into());
-    janela.set_versao(VERSAO.into());
-    janela.set_anima(animacoes_ligadas());
-    janela.set_pontos(ModelRc::new(VecModel::from(pontos())));
+    let window = MainWindow::new()?;
+    window.set_window_title(title(simulated).into());
+    window.set_version(VERSION.into());
+    window.set_animated(animations_enabled());
+    window.set_dots(ModelRc::new(VecModel::from(dots())));
 
-    let passado = historico.map_or_else(Vec::new, |c| recentes(&c, &hora(), PERIODO));
-    let mut serie = Serie::nova(&passado);
-    mostrar(&janela, &Retrato::inicial(), &serie);
-    // Leituras velhas servem para o gráfico, não para decidir se a ventoinha travou agora.
-    let atual = passado.last().is_some_and(|(idade, _)| *idade <= BURACO);
-    let para_detector = if atual { passado } else { Vec::new() };
+    let past = history.map_or_else(Vec::new, |c| recent(&c, &timestamp(), PERIOD));
+    let mut series = Series::new(&past);
+    show(&window, &Snapshot::initial(), &series);
+    // Old readings are for the chart, not for deciding whether the fan is stuck now.
+    let current = past.last().is_some_and(|(age, _)| *age <= GAP);
+    let for_detector = if current { past } else { Vec::new() };
 
-    let (ordens, fila) = mpsc::channel();
-    let fraca = janela.as_weak();
-    let (saida, retratos) = mpsc::channel::<Retrato>();
-    let leitura = thread::spawn(move || {
-        monitor::rodar(conectar, None, hora, &para_detector, fila, move |r| {
-            let _ = saida.send(r);
+    let (controls, queue) = mpsc::channel();
+    let weak = window.as_weak();
+    let (output, snapshots) = mpsc::channel::<Snapshot>();
+    let reading = thread::spawn(move || {
+        monitor::run(connect, None, timestamp, &for_detector, queue, move |r| {
+            let _ = output.send(r);
         });
     });
-    // Recebe na thread da tela, sem travar: um relógio curto olha se chegou algo.
-    let mut com_icone = false;
-    let mut vigia = Vigia::default();
-    let relogio = slint::Timer::default();
-    relogio.start(
+    // Receives on the UI thread without blocking: a short timer checks whether anything arrived.
+    // Changes in the running window; the tray notices the saved choice at its next reading.
+    let switched = Rc::new(Cell::new(false));
+    window.on_language_clicked({
+        let switched = Rc::clone(&switched);
+        move |id| {
+            let Some(&language) = Language::ALL.get(id as usize) else {
+                return;
+            };
+            language.set();
+            save_language(language);
+            switched.set(true);
+        }
+    });
+    let mut shown = Snapshot::initial();
+    let mut has_icon = false;
+    let mut watchdog = Watchdog::default();
+    let timer = slint::Timer::default();
+    timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
-            let Some(janela) = fraca.upgrade() else {
+            let Some(window) = weak.upgrade() else {
                 return;
             };
-            if !com_icone {
-                icone::aplicar();
-                com_icone = true;
+            if !has_icon {
+                icon::apply();
+                has_icon = true;
             }
-            janela.set_visivel(!janela.window().is_minimized());
-            if let Some(r) = vigia.conferir(Instant::now()) {
-                mostrar(&janela, &r, &serie);
+            window.set_shown(!window.window().is_minimized());
+            if switched.take() {
+                show(&window, &shown, &series);
             }
-            for r in retratos.try_iter() {
-                vigia.chegou(Instant::now());
-                serie.guardar(&r.leitura);
-                mostrar(&janela, &r, &serie);
+            if let Some(r) = watchdog.check(Instant::now()) {
+                show(&window, &r, &series);
+            }
+            for r in snapshots.try_iter() {
+                watchdog.heard(Instant::now());
+                series.push(&r.reading);
+                show(&window, &r, &series);
+                shown = r;
             }
         },
     );
-    let resultado = janela.run();
-    let _ = ordens.send(Ordem::Encerrar);
-    // Uma leitura presa no firmware não pode segurar o fechamento da janela.
-    let limite = Instant::now() + Duration::from_millis(500);
-    while !leitura.is_finished() && Instant::now() < limite {
+    let result = window.run();
+    let _ = controls.send(Control::Stop);
+    // A reading stuck in the firmware must not hold the window open.
+    let limit = Instant::now() + Duration::from_millis(500);
+    while !reading.is_finished() && Instant::now() < limit {
         thread::sleep(Duration::from_millis(20));
     }
-    resultado
+    result
 }
 
-fn mostrar(janela: &Janela, r: &Retrato, serie: &Serie) {
-    let l = &r.leitura;
-    let (situacao, detalhe) = frase(r);
-    janela.set_situacao(situacao.into());
-    janela.set_detalhe(maiuscula(&detalhe).into());
-    janela.set_travada(r.estado == Estado::Travada);
-    janela.set_perfil(l.perfil.map(|p| p.to_string()).unwrap_or_default().into());
-    janela.set_cpu_c(l.cpu_c.map_or(0, i32::from));
-    janela.set_gpu_c(l.gpu_c.map_or(0, i32::from));
-    janela.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
-    janela.set_cpu_rotacao(rotacao(l.cpu_rpm).into());
-    janela.set_gpu_rotacao(rotacao(l.gpu_rpm).into());
-    janela.set_grafico(serie.linha().into());
-    janela.set_colunas(ModelRc::new(VecModel::from(serie.colunas())));
+fn show(window: &MainWindow, r: &Snapshot, series: &Series) {
+    window.global::<Lang>().set_id(Language::current() as i32);
+    let l = &r.reading;
+    let (headline_text, detail) = headline(r);
+    window.set_headline(headline_text.into());
+    window.set_detail(capitalize(&detail).into());
+    window.set_stuck(r.state == State::Stuck);
+    window.set_profile(l.profile.map(|p| p.to_string()).unwrap_or_default().into());
+    window.set_cpu_c(l.cpu_c.map_or(0, i32::from));
+    window.set_gpu_c(l.gpu_c.map_or(0, i32::from));
+    window.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
+    window.set_cpu_speed(speed(l.cpu_rpm).into());
+    window.set_gpu_speed(speed(l.gpu_rpm).into());
+    window.set_chart(series.line().into());
+    window.set_bars(ModelRc::new(VecModel::from(series.bars())));
 }
 
-fn frase(r: &Retrato) -> (&'static str, String) {
-    let l = &r.leitura;
-    match (r.estado, l.cpu_c, l.cpu_rpm) {
-        (Estado::Travada, Some(c), Some(rpm)) => (
-            "Ventoinha travada?",
-            format!(
+fn headline(r: &Snapshot) -> (&'static str, String) {
+    let l = &r.reading;
+    match (r.state, l.cpu_c, l.cpu_rpm) {
+        (State::Stuck, Some(c), Some(rpm)) => (
+            tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
+            trf!(
+                "CPU at {c} °C and fan not going above {}.",
                 "Processador a {c} °C e rotação parada em {}.",
-                rotacao(Some(rpm))
+                "Procesador a {c} °C y el ventilador no pasa de {}.",
+                speed(Some(rpm))
             ),
         ),
-        (Estado::Travada, ..) => ("Ventoinha travada?", "A última leitura falhou.".into()),
-        (Estado::Suspeita, ..) => (
-            "Conferindo a ventoinha",
-            "Processador quente com rotação baixa. Aviso se continuar por 20 segundos.".into(),
+        (State::Stuck, ..) => (
+            tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
+            tr("The last reading failed.", "A última leitura falhou.", "La última lectura falló.").into(),
         ),
-        (Estado::Normal, Some(_), Some(_)) => (
-            "Ventoinhas respondendo",
-            r.problema.clone().unwrap_or_default(),
+        (State::Suspected, ..) => (
+            tr("Checking the fan", "Conferindo a ventoinha", "Comprobando el ventilador"),
+            tr(
+                "Hot CPU with a slow fan. You will be warned if it lasts 20 seconds.",
+                "Processador quente com rotação baixa. Aviso se continuar por 20 segundos.",
+                "Procesador caliente con el ventilador lento. Recibirás un aviso si dura 20 segundos.",
+            )
+            .into(),
+        ),
+        (State::Normal, Some(_), Some(_)) => (
+            tr("Fans are responding", "Ventoinhas respondendo", "Los ventiladores responden"),
+            r.problem.clone().unwrap_or_default(),
         ),
         _ => (
-            "Sem leitura",
-            r.problema
+            tr("No reading", "Sem leitura", "Sin lectura"),
+            r.problem
                 .clone()
-                .unwrap_or_else(|| "Tentando de novo.".into()),
+                .unwrap_or_else(|| tr("Trying again.", "Tentando de novo.", "Intentando de nuevo.").into()),
         ),
     }
 }
 
-fn maiuscula(frase: &str) -> String {
-    let mut letras = frase.chars();
-    letras
+fn capitalize(headline: &str) -> String {
+    let mut letters = headline.chars();
+    letters
         .next()
-        .map(|c| c.to_uppercase().chain(letras).collect())
+        .map(|c| c.to_uppercase().chain(letters).collect())
         .unwrap_or_default()
 }
 
-/// `3800` vira `3.800 RPM`.
-fn rotacao(rpm: Option<u16>) -> String {
+/// `3800` becomes `3,800 RPM`, or `3.800 RPM` in Portuguese and Spanish.
+fn speed(rpm: Option<u16>) -> String {
     match rpm {
-        None => "sem leitura".into(),
-        Some(v) if v >= 1_000 => format!("{}.{:03} RPM", v / 1_000, v % 1_000),
+        None => tr("no reading", "sem leitura", "sin lectura").into(),
+        Some(v) if v >= 1_000 => trf!(
+            "{},{:03} RPM",
+            "{}.{:03} RPM",
+            "{}.{:03} RPM",
+            v / 1_000,
+            v % 1_000
+        ),
         Some(v) => format!("{v} RPM"),
     }
 }
 
-/// Últimos 10 minutos de temperatura e rotação do processador.
-struct Serie {
-    inicio: Instant,
-    /// Momento, contado a partir de `inicio - PERIODO`, temperatura e rotação.
+/// Last 10 minutes of CPU temperature and fan speed.
+struct Series {
+    began: Instant,
+    /// Moment, counted from `began - PERIOD`, temperature and speed.
     itens: VecDeque<(Duration, Option<u8>, Option<u16>)>,
 }
 
-impl Serie {
-    fn nova(passado: &[(Duration, Leitura)]) -> Serie {
-        Serie {
-            inicio: Instant::now(),
-            itens: passado
+impl Series {
+    fn new(past: &[(Duration, Reading)]) -> Series {
+        Series {
+            began: Instant::now(),
+            itens: past
                 .iter()
-                .map(|(idade, l)| (PERIODO.saturating_sub(*idade), l.cpu_c, l.cpu_rpm))
+                .map(|(age, l)| (PERIOD.saturating_sub(*age), l.cpu_c, l.cpu_rpm))
                 .collect(),
         }
     }
 
-    fn agora(&self) -> Duration {
-        PERIODO + self.inicio.elapsed()
+    fn now(&self) -> Duration {
+        PERIOD + self.began.elapsed()
     }
 
-    fn guardar(&mut self, l: &Leitura) {
-        let agora = self.agora();
-        self.itens.push_back((agora, l.cpu_c, l.cpu_rpm));
-        while self
-            .itens
-            .front()
-            .is_some_and(|(t, ..)| *t + PERIODO < agora)
-        {
+    fn push(&mut self, l: &Reading) {
+        let now = self.now();
+        self.itens.push_back((now, l.cpu_c, l.cpu_rpm));
+        while self.itens.front().is_some_and(|(t, ..)| *t + PERIOD < now) {
             self.itens.pop_front();
         }
     }
 
-    /// Posição de 0 (dez minutos atrás) a 1 (agora).
-    fn posicao(&self, t: Duration, agora: Duration) -> f32 {
-        1.0 - agora.saturating_sub(t).as_secs_f32() / PERIODO.as_secs_f32()
+    /// Position from 0 (ten minutes ago) to 1 (now).
+    fn position(&self, t: Duration, now: Duration) -> f32 {
+        1.0 - now.saturating_sub(t).as_secs_f32() / PERIOD.as_secs_f32()
     }
 
-    /// Desenho em 680 x 84, de 40 a 100 graus. Sem leitura, a linha se interrompe.
-    fn linha(&self) -> String {
-        let agora = self.agora();
+    /// Drawing in 680 x 84, from 40 to 100 degrees. Without a reading, the line breaks.
+    fn line(&self) -> String {
+        let now = self.now();
         let mut d = String::new();
-        let mut anterior: Option<Duration> = None;
+        let mut previous: Option<Duration> = None;
         for (t, c, _) in &self.itens {
             let Some(c) = c else {
-                anterior = None;
+                previous = None;
                 continue;
             };
-            let ligado = anterior.is_some_and(|a| *t - a <= BURACO);
-            let x = self.posicao(*t, agora).max(0.0) * 680.0;
+            let linked = previous.is_some_and(|a| *t - a <= GAP);
+            let x = self.position(*t, now).max(0.0) * 680.0;
             let y = (100.0 - f32::from(*c)).clamp(0.0, 60.0) / 60.0 * 84.0;
-            let _ = write!(d, "{}{x:.1} {y:.1}", if ligado { 'L' } else { 'M' });
-            anterior = Some(*t);
+            let _ = write!(d, "{}{x:.1} {y:.1}", if linked { 'L' } else { 'M' });
+            previous = Some(*t);
         }
         d
     }
 
-    /// Última rotação de cada trecho de 30 segundos, de 0 a 1. Zero esconde a coluna.
-    fn colunas(&self) -> Vec<f32> {
-        let agora = self.agora();
-        let mut c = vec![0.0; COLUNAS];
+    /// Last speed of each 30-second slice, from 0 to 1. Zero hides the bar.
+    fn bars(&self) -> Vec<f32> {
+        let now = self.now();
+        let mut c = vec![0.0; BARS];
         for (t, _, rpm) in &self.itens {
-            let i = (self.posicao(*t, agora).max(0.0) * COLUNAS as f32) as usize;
-            c[i.min(COLUNAS - 1)] =
-                rpm.map_or(0.0, |r| (f32::from(r) / ROTACAO_TOPO).clamp(0.02, 1.0));
+            let i = (self.position(*t, now).max(0.0) * BARS as f32) as usize;
+            c[i.min(BARS - 1)] = rpm.map_or(0.0, |r| (f32::from(r) / SPEED_TOP).clamp(0.02, 1.0));
         }
         c
     }
 }
 
-/// Mostrador: 8 faixas de pontos. A acesa vai na frente e as outras apagam atrás.
-fn pontos() -> Vec<Ponto> {
-    let mut lista = Vec::new();
-    for faixa in 0..8u8 {
-        for anel in 0..8u8 {
-            for lado in [-1.0f32, 0.0, 1.0] {
-                let (b, k) = (f32::from(faixa), f32::from(anel) / 7.0);
-                let abertura = 4.0 + 9.0 * (std::f32::consts::PI * (0.12 + k * 0.8)).sin();
-                lista.push(Ponto {
-                    raio: 76.0 + f32::from(anel) * 9.3,
-                    angulo: -150.0 + b * 45.0 + k * 82.0 + lado * abertura,
-                    tamanho: 1.5 + k * 1.7,
-                    vivo: faixa == 0,
-                    forca: if faixa == 0 {
+/// Dial: 8 bands of dots. The lit one leads and the others fade behind it.
+fn dots() -> Vec<Dot> {
+    let mut list = Vec::new();
+    for band in 0..8u8 {
+        for ring in 0..8u8 {
+            for side in [-1.0f32, 0.0, 1.0] {
+                let (b, k) = (f32::from(band), f32::from(ring) / 7.0);
+                let spread = 4.0 + 9.0 * (std::f32::consts::PI * (0.12 + k * 0.8)).sin();
+                list.push(Dot {
+                    radius: 76.0 + f32::from(ring) * 9.3,
+                    degrees: -150.0 + b * 45.0 + k * 82.0 + side * spread,
+                    size: 1.5 + k * 1.7,
+                    lit: band == 0,
+                    strength: if band == 0 {
                         1.0
                     } else {
                         0.3 + 0.7 * (b - 1.0) / 6.0
@@ -252,67 +285,72 @@ fn pontos() -> Vec<Ponto> {
             }
         }
     }
-    lista
+    list
 }
 
-/// Opção "Efeitos de animação" do Windows.
-fn animacoes_ligadas() -> bool {
-    let mut ligadas = BOOL(1);
-    // SAFETY: esta consulta grava um BOOL no ponteiro, que é válido durante a chamada.
+/// The Windows "Animation effects" option.
+fn animations_enabled() -> bool {
+    let mut enabled = BOOL(1);
+    // SAFETY: this query writes a BOOL to the pointer, which is valid during the call.
     let r = unsafe {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
             0,
-            Some((&raw mut ligadas).cast()),
+            Some((&raw mut enabled).cast()),
             Default::default(),
         )
     };
-    r.is_err() || ligadas.as_bool()
+    r.is_err() || enabled.as_bool()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn leitura(c: u8, rpm: u16) -> Leitura {
-        Leitura {
+    fn reading(c: u8, rpm: u16) -> Reading {
+        Reading {
             cpu_c: Some(c),
             cpu_rpm: Some(rpm),
-            ..Leitura::default()
+            ..Reading::default()
         }
     }
 
     #[test]
-    fn numeros_e_frases() {
-        assert_eq!(rotacao(Some(3_050)), "3.050 RPM");
-        assert_eq!(rotacao(Some(0)), "0 RPM");
-        assert_eq!(rotacao(None), "sem leitura");
-        assert_eq!(maiuscula("é só"), "É só");
-        let mut r = Retrato {
-            leitura: leitura(91, 2_800),
-            estado: Estado::Travada,
-            problema: None,
+    fn numbers_and_sentences_in_every_language() {
+        assert_eq!(speed(Some(3_050)), "3,050 RPM");
+        assert_eq!(speed(Some(0)), "0 RPM");
+        assert_eq!(speed(None), "no reading");
+        assert_eq!(capitalize("é só"), "É só");
+        let mut r = Snapshot {
+            reading: reading(91, 2_800),
+            state: State::Stuck,
+            problem: None,
         };
-        assert!(frase(&r).1.contains("91 °C") && frase(&r).1.contains("2.800"));
-        r.estado = Estado::Normal;
-        assert_eq!(frase(&r).0, "Ventoinhas respondendo");
-        r.leitura = Leitura::default();
-        assert_eq!(frase(&r).0, "Sem leitura");
+        assert!(headline(&r).1.contains("91 °C") && headline(&r).1.contains("2,800"));
+        r.state = State::Normal;
+        assert_eq!(headline(&r).0, "Fans are responding");
+        r.reading = Reading::default();
+        assert_eq!(headline(&r).0, "No reading");
+        Language::Portuguese.set();
+        assert_eq!(headline(&r).0, "Sem leitura");
+        assert_eq!(speed(Some(3_050)), "3.050 RPM");
+        Language::Spanish.set();
+        assert_eq!(headline(&r).0, "Sin lectura");
     }
 
     #[test]
-    fn grafico_interrompe_onde_falta_leitura() {
+    fn chart_breaks_where_readings_are_missing() {
         let s = |t| Duration::from_secs(t);
-        let serie = Serie::nova(&[
-            (s(600), leitura(100, 5_200)),
-            (s(598), leitura(40, 5_200)),
-            (s(300), leitura(70, 2_600)),
-            (s(298), Leitura::default()),
-            (s(296), leitura(70, 2_600)),
+        let series = Series::new(&[
+            (s(600), reading(100, 5_200)),
+            (s(598), reading(40, 5_200)),
+            (s(300), reading(70, 2_600)),
+            (s(298), Reading::default()),
+            (s(296), reading(70, 2_600)),
         ]);
-        assert_eq!(serie.linha().matches('M').count(), 3);
-        assert_eq!(serie.linha().matches('L').count(), 1);
-        let c = serie.colunas();
+        assert_eq!(series.line().matches('M').count(), 3);
+        assert_eq!(series.line().matches('L').count(), 1);
+        let c = series.bars();
         assert_eq!((c[0], c[5]), (1.0, 0.0));
     }
 }

@@ -1,4 +1,4 @@
-name: Download
+name: Release
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 permissions: {}
 
 jobs:
-  publicar:
+  publish:
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -18,39 +18,39 @@ jobs:
       run:
         shell: pwsh
     steps:
-      # Sem cache aqui: o executável sai sempre de uma compilação limpa.
+      # No cache here: the executable always comes from a clean build.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Conferir a versão
+      - name: Check the version
         run: |
-          $versao = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
-          if ("v$versao" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME e versão $versao não batem" }
-          "VERSAO=$versao" >> $env:GITHUB_ENV
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME and version $version do not match" }
+          "VERSION=$version" >> $env:GITHUB_ENV
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked
-      - name: Montar o pacote
+      - name: Build the package
         run: |
           $ErrorActionPreference = 'Stop'
-          $pasta = "dist/FanSentry-$env:VERSAO"
-          New-Item -ItemType Directory $pasta | Out-Null
-          Copy-Item target/release/fansentry-tray.exe, target/release/fansentry.exe, instalar.ps1, LICENSE, README.md $pasta
-          node .github/licencas.mjs "$pasta/LICENCAS-DE-TERCEIROS.txt"
-          if ($LASTEXITCODE) { throw 'licenças' }
-          & "$pasta/fansentry.exe" status --simular carga
-          if ($LASTEXITCODE) { throw 'o executável não rodou' }
-          $zip = "FanSentry-$env:VERSAO-windows-x64.zip"
-          Compress-Archive $pasta "dist/$zip"
+          $folder = "dist/FanSentry-$env:VERSION"
+          New-Item -ItemType Directory $folder | Out-Null
+          Copy-Item target/release/fansentry-tray.exe, target/release/fansentry.exe, install.ps1, LICENSE, README.md, README.pt-BR.md $folder
+          node .github/licenses.mjs "$folder/THIRD-PARTY-LICENSES.txt"
+          if ($LASTEXITCODE) { throw 'licenses' }
+          & "$folder/fansentry.exe" status --simulate load
+          if ($LASTEXITCODE) { throw 'the executable did not run' }
+          $zip = "FanSentry-$env:VERSION-windows-x64.zip"
+          Compress-Archive $folder "dist/$zip"
           "$((Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content dist/SHA256SUMS.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
-      - name: Publicar
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip) dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "FanSentry $env:VERSAO" --notes-file .github/notas.md
+          gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip) dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "FanSentry $env:VERSION" --notes-file .github/release-notes.md
           if ($LASTEXITCODE) { throw 'release' }

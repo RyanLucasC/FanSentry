@@ -1,15 +1,17 @@
-//! Regras puras do FanSentry. Este crate não acessa o hardware.
+//! FanSentry's plain rules. This crate never touches the hardware.
 
-mod consulta;
 mod detector;
-mod historico;
-mod leitura;
+mod history;
+mod language;
 pub mod monitor;
+mod query;
+mod reading;
 
-pub use consulta::{Consulta, Erro, Fonte};
-pub use detector::{Detector, Estado, Limites};
-pub use historico::{recentes, Historico};
-pub use leitura::{rotacao_maxima, Inventario, Leitura, Perfil, VENTOINHA_CPU, VENTOINHA_GPU};
+pub use detector::{Detector, Limits, State};
+pub use history::{recent, History};
+pub use language::{tr, Language};
+pub use query::{Query, ReadError, Source};
+pub use reading::{max_speed, Inventory, Profile, Reading, CPU_FAN, GPU_FAN};
 
-/// Versão do FanSentry.
-pub const VERSAO: &str = env!("CARGO_PKG_VERSION");
+/// FanSentry's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -1,98 +1,98 @@
-use crate::Leitura;
+use crate::Reading;
 use std::time::Duration;
 
-/// Valores iniciais, a calibrar com o histórico real do notebook.
+/// Initial values, to be calibrated with the laptop's real history.
 #[derive(Debug, Clone, Copy)]
-pub struct Limites {
-    pub cpu_quente_c: u8,
-    /// Depois da suspeita, só esfriar até aqui a desfaz. Sem isso, oscilar perto do limite esconderia o problema.
-    pub cpu_fria_c: u8,
-    pub rotacao_minima: u16,
-    pub espera: Duration,
-    pub falhas_seguidas: u32,
-    /// Tempo sem observar (notebook dormindo) que faz a contagem recomeçar.
-    pub lacuna: Duration,
+pub struct Limits {
+    pub cpu_hot_c: u8,
+    /// Once suspected, only cooling down to this clears it. Otherwise hovering near the limit would hide the problem.
+    pub cpu_cool_c: u8,
+    pub min_speed: u16,
+    pub wait: Duration,
+    pub failures_in_a_row: u32,
+    /// Time without observing (laptop asleep) that restarts the count.
+    pub gap: Duration,
 }
 
-impl Default for Limites {
+impl Default for Limits {
     fn default() -> Self {
-        Limites {
-            cpu_quente_c: 85,
-            cpu_fria_c: 80,
-            rotacao_minima: 3_000,
-            espera: Duration::from_secs(20),
-            falhas_seguidas: 3,
-            lacuna: Duration::from_secs(90),
+        Limits {
+            cpu_hot_c: 85,
+            cpu_cool_c: 80,
+            min_speed: 3_000,
+            wait: Duration::from_secs(20),
+            failures_in_a_row: 3,
+            gap: Duration::from_secs(90),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Estado {
+pub enum State {
     Normal,
-    /// CPU quente com rotação baixa, ainda dentro do tempo de espera.
-    Suspeita,
-    /// Continuou assim pelo tempo todo.
-    Travada,
-    /// Não dá para saber: várias leituras seguidas falharam.
-    SemLeitura,
+    /// Hot CPU with a slow fan, still within the waiting time.
+    Suspected,
+    /// It stayed that way for the whole wait.
+    Stuck,
+    /// Unknown: several readings in a row failed.
+    NoReading,
 }
 
-/// Só observa e avisa. Não corrige nada.
+/// Only observes and warns. It fixes nothing.
 #[derive(Debug, Default)]
 pub struct Detector {
-    limites: Limites,
-    suspeita_desde: Option<Duration>,
-    ultima: Option<Duration>,
-    falhas: u32,
+    limits: Limits,
+    suspected_since: Option<Duration>,
+    last: Option<Duration>,
+    failures: u32,
 }
 
 impl Detector {
-    pub fn novo(limites: Limites) -> Detector {
+    pub fn new(limits: Limits) -> Detector {
         Detector {
-            limites,
+            limits,
             ..Detector::default()
         }
     }
 
-    /// `agora` é o tempo desde o início do monitoramento.
-    pub fn observar(&mut self, agora: Duration, leitura: &Leitura) -> Estado {
+    /// `now` is the time since monitoring began.
+    pub fn observe(&mut self, now: Duration, reading: &Reading) -> State {
         if self
-            .ultima
-            .is_some_and(|u| agora.saturating_sub(u) > self.limites.lacuna)
+            .last
+            .is_some_and(|u| now.saturating_sub(u) > self.limits.gap)
         {
-            self.suspeita_desde = None;
-            self.falhas = 0;
+            self.suspected_since = None;
+            self.failures = 0;
         }
-        self.ultima = Some(agora);
-        let (Some(temperatura), Some(rotacao)) = (leitura.cpu_c, leitura.cpu_rpm) else {
-            // Uma falha isolada não apaga a suspeita: o problema pode continuar lá.
-            self.falhas += 1;
-            return if self.falhas >= self.limites.falhas_seguidas {
-                Estado::SemLeitura
+        self.last = Some(now);
+        let (Some(temperature), Some(speed)) = (reading.cpu_c, reading.cpu_rpm) else {
+            // A single failure does not clear the suspicion: the problem may still be there.
+            self.failures += 1;
+            return if self.failures >= self.limits.failures_in_a_row {
+                State::NoReading
             } else {
-                self.estado(agora)
+                self.state(now)
             };
         };
-        self.falhas = 0;
-        let quente = if self.suspeita_desde.is_some() {
-            self.limites.cpu_fria_c
+        self.failures = 0;
+        let hot = if self.suspected_since.is_some() {
+            self.limits.cpu_cool_c
         } else {
-            self.limites.cpu_quente_c
+            self.limits.cpu_hot_c
         };
-        if temperatura >= quente && rotacao < self.limites.rotacao_minima {
-            self.suspeita_desde.get_or_insert(agora);
+        if temperature >= hot && speed < self.limits.min_speed {
+            self.suspected_since.get_or_insert(now);
         } else {
-            self.suspeita_desde = None;
+            self.suspected_since = None;
         }
-        self.estado(agora)
+        self.state(now)
     }
 
-    fn estado(&self, agora: Duration) -> Estado {
-        match self.suspeita_desde {
-            None => Estado::Normal,
-            Some(inicio) if agora.saturating_sub(inicio) >= self.limites.espera => Estado::Travada,
-            Some(_) => Estado::Suspeita,
+    fn state(&self, now: Duration) -> State {
+        match self.suspected_since {
+            None => State::Normal,
+            Some(began) if now.saturating_sub(began) >= self.limits.wait => State::Stuck,
+            Some(_) => State::Suspected,
         }
     }
 }
@@ -101,11 +101,11 @@ impl Detector {
 mod tests {
     use super::*;
 
-    fn leitura(c: u8, rpm: u16) -> Leitura {
-        Leitura {
+    fn reading(c: u8, rpm: u16) -> Reading {
+        Reading {
             cpu_c: Some(c),
             cpu_rpm: Some(rpm),
-            ..Leitura::default()
+            ..Reading::default()
         }
     }
     const fn s(n: u64) -> Duration {
@@ -113,83 +113,83 @@ mod tests {
     }
 
     #[test]
-    fn avisa_so_depois_da_espera() {
+    fn alerts_only_after_the_wait() {
         let mut d = Detector::default();
-        assert_eq!(d.observar(s(0), &leitura(91, 2_800)), Estado::Suspeita);
-        assert_eq!(d.observar(s(19), &leitura(91, 2_800)), Estado::Suspeita);
-        assert_eq!(d.observar(s(20), &leitura(91, 2_800)), Estado::Travada);
-        assert_eq!(d.observar(s(22), &leitura(82, 5_000)), Estado::Normal);
+        assert_eq!(d.observe(s(0), &reading(91, 2_800)), State::Suspected);
+        assert_eq!(d.observe(s(19), &reading(91, 2_800)), State::Suspected);
+        assert_eq!(d.observe(s(20), &reading(91, 2_800)), State::Stuck);
+        assert_eq!(d.observe(s(22), &reading(82, 5_000)), State::Normal);
     }
 
     #[test]
-    fn respeita_os_limites_exatos() {
+    fn respects_the_exact_limits() {
         let mut d = Detector::default();
-        assert_eq!(d.observar(s(0), &leitura(84, 2_800)), Estado::Normal);
-        assert_eq!(d.observar(s(1), &leitura(85, 3_000)), Estado::Normal);
-        assert_eq!(d.observar(s(2), &leitura(85, 2_999)), Estado::Suspeita);
+        assert_eq!(d.observe(s(0), &reading(84, 2_800)), State::Normal);
+        assert_eq!(d.observe(s(1), &reading(85, 3_000)), State::Normal);
+        assert_eq!(d.observe(s(2), &reading(85, 2_999)), State::Suspected);
     }
 
     #[test]
-    fn recuperacao_reinicia_a_contagem() {
+    fn recovery_restarts_the_count() {
         let mut d = Detector::default();
-        d.observar(s(0), &leitura(91, 2_800));
-        d.observar(s(15), &leitura(91, 3_200));
-        assert_eq!(d.observar(s(25), &leitura(91, 2_800)), Estado::Suspeita);
+        d.observe(s(0), &reading(91, 2_800));
+        d.observe(s(15), &reading(91, 3_200));
+        assert_eq!(d.observe(s(25), &reading(91, 2_800)), State::Suspected);
     }
 
     #[test]
-    fn ventoinha_parada_no_frio_e_normal() {
+    fn stopped_fan_is_normal_when_cool() {
         let mut d = Detector::default();
         for t in 0..100 {
-            assert_eq!(d.observar(s(t), &leitura(45, 0)), Estado::Normal);
+            assert_eq!(d.observe(s(t), &reading(45, 0)), State::Normal);
         }
     }
 
     #[test]
-    fn falha_isolada_nao_apaga_a_suspeita() {
+    fn single_failure_keeps_the_suspicion() {
         let mut d = Detector::default();
-        d.observar(s(0), &leitura(91, 2_800));
-        assert_eq!(d.observar(s(10), &Leitura::default()), Estado::Suspeita);
-        assert_eq!(d.observar(s(20), &leitura(91, 2_800)), Estado::Travada);
+        d.observe(s(0), &reading(91, 2_800));
+        assert_eq!(d.observe(s(10), &Reading::default()), State::Suspected);
+        assert_eq!(d.observe(s(20), &reading(91, 2_800)), State::Stuck);
     }
 
     #[test]
-    fn falhas_seguidas_geram_aviso() {
+    fn repeated_failures_raise_an_alert() {
         let mut d = Detector::default();
-        assert_eq!(d.observar(s(0), &Leitura::default()), Estado::Normal);
-        assert_eq!(d.observar(s(2), &Leitura::default()), Estado::Normal);
-        assert_eq!(d.observar(s(4), &Leitura::default()), Estado::SemLeitura);
+        assert_eq!(d.observe(s(0), &Reading::default()), State::Normal);
+        assert_eq!(d.observe(s(2), &Reading::default()), State::Normal);
+        assert_eq!(d.observe(s(4), &Reading::default()), State::NoReading);
     }
 
     #[test]
-    fn oscilar_perto_do_limite_nao_esconde_o_travamento() {
+    fn hovering_near_the_limit_does_not_hide_a_stuck_fan() {
         let mut d = Detector::default();
-        let l = |c| Leitura {
+        let l = |c| Reading {
             cpu_c: Some(c),
             cpu_rpm: Some(2_800),
-            ..Leitura::default()
+            ..Reading::default()
         };
-        let mut fim = Estado::Normal;
+        let mut end = State::Normal;
         for i in 0..=12u64 {
-            fim = d.observar(
+            end = d.observe(
                 Duration::from_secs(i * 2),
                 &l(if i % 2 == 0 { 86 } else { 83 }),
             );
         }
-        assert_eq!(fim, Estado::Travada);
-        assert_eq!(d.observar(Duration::from_secs(26), &l(79)), Estado::Normal);
+        assert_eq!(end, State::Stuck);
+        assert_eq!(d.observe(Duration::from_secs(26), &l(79)), State::Normal);
     }
 
     #[test]
-    fn tempo_dormindo_nao_conta() {
+    fn sleeping_time_does_not_count() {
         let mut d = Detector::default();
-        let l = Leitura {
+        let l = Reading {
             cpu_c: Some(90),
             cpu_rpm: Some(2_800),
-            ..Leitura::default()
+            ..Reading::default()
         };
-        assert_eq!(d.observar(Duration::from_secs(0), &l), Estado::Suspeita);
-        assert_eq!(d.observar(Duration::from_secs(3_600), &l), Estado::Suspeita);
-        assert_eq!(d.observar(Duration::from_secs(3_620), &l), Estado::Travada);
+        assert_eq!(d.observe(Duration::from_secs(0), &l), State::Suspected);
+        assert_eq!(d.observe(Duration::from_secs(3_600), &l), State::Suspected);
+        assert_eq!(d.observe(Duration::from_secs(3_620), &l), State::Stuck);
     }
 }
