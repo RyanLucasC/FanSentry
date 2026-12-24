@@ -1,0 +1,23 @@
+name: Model report
+description: Tell us how FanSentry reads your Dell G or Alienware
+title: "Model: "
+body:
+  - type: textarea
+    id: status
+    attributes:
+      label: Result of "fansentry status"
+      description: Open PowerShell as administrator. The result has the model, temperatures and fan codes, and no personal data.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: compare
+    attributes:
+      label: Does it match Alienware Command Center?
+      description: Temperatures and fan speeds, idle and under load. English, Portuguese and Spanish are all fine.
+    validations:
+      required: true
+  - type: input
+    id: bios
+    attributes:
+      label: BIOS version

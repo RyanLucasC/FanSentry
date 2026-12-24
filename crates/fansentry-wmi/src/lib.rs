@@ -91,6 +91,10 @@ fn start() -> Result<Sender<Request>, ReadError> {
 }
 
 impl Source for Laptop {
+    fn model(&self) -> Option<String> {
+        model()
+    }
+
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError> {
         if let Some(until) = self.paused_until {
             if Instant::now() < until {

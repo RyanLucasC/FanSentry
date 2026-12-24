@@ -1,6 +1,6 @@
 # FanSentry
 
-Lightweight temperature and fan monitor for the Dell G15 5515, in Rust. The full plan is in `PLAN.md`: read it before starting.
+Lightweight temperature and fan monitor for Dell G and Alienware laptops, in Rust. Only the Dell G15 5515 was tested on real hardware. The full plan is in `PLAN.md`: read it before starting.
 
 ## How to work
 

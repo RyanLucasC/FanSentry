@@ -141,6 +141,11 @@ impl std::error::Error for ReadError {}
 pub trait Source {
     /// Returns the raw number. `0xFFFFFFFF` must still be treated as an error.
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError>;
+
+    /// Model name reported by the BIOS, for example "Dell G15 5515".
+    fn model(&self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

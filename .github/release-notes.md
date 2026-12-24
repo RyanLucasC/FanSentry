@@ -1,4 +1,4 @@
-Temperature and fan monitor for the Dell G15 5515. Read-only: it does not control the fans. In English, Brazilian Portuguese and Spanish.
+Temperature and fan monitor for Dell G and Alienware laptops. Read-only: it does not control the fans. In English, Brazilian Portuguese and Spanish.
 
 **Install:** download the `.zip`, extract everything, open PowerShell in the extracted folder and run:
 
@@ -12,6 +12,6 @@ The executable is not digitally signed, so Windows may show "Unknown publisher".
 gh attestation verify FanSentry-0.3.0-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
-Tested only on the Dell G15 5515. The stuck fan alert was only tested in simulation.
+Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#before-you-install).
 
 Instruções em português: [README.pt-BR.md](https://github.com/RyanLucasC/FanSentry/blob/main/README.pt-BR.md)
