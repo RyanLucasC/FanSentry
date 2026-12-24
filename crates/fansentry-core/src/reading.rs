@@ -12,7 +12,7 @@ const SENSOR_GPU: u8 = 0x06;
 /// More items than this means an invalid reply.
 const MAX_ITEMS: u32 = 32;
 const TEMPERATURES: std::ops::RangeInclusive<u32> = 1..=115;
-const SPEED_LIMIT: u32 = 8_000;
+const SPEED_LIMIT: u32 = 12_000;
 
 /// The only model where a stuck fan was measured: 2,800 RPM, with 3,100 or more when healthy.
 const MEASURED_MODEL: &str = "G15 5515";
@@ -88,7 +88,8 @@ impl fmt::Display for Profile {
 
 fn read_raw(source: &mut dyn Source, query: Query, argument: u8) -> Result<u32, ReadError> {
     match source.query(query, argument)? {
-        u32::MAX => Err(ReadError::Firmware),
+        // The Linux driver treats both as "failed".
+        0xFFFF_FFFE | u32::MAX => Err(ReadError::Firmware),
         value => Ok(value),
     }
 }
@@ -102,6 +103,8 @@ pub struct Inventory {
     pub has_g_mode: bool,
     /// Below this speed, the fan of a hot CPU is suspected of being stuck.
     pub slow_cpu_rpm: u16,
+    /// Same, in the profiles that keep the fan slow on purpose.
+    pub quiet_cpu_rpm: u16,
 }
 
 impl Inventory {
@@ -128,17 +131,30 @@ impl Inventory {
             MEASURED_SLOW_RPM
         } else {
             // Not measured on these models: only a clearly slow fan counts, to avoid false alarms.
-            match max_speed(source, CPU_FAN) {
-                Ok(max) => max / 5 * 2,
-                Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
-                Err(_) => UNKNOWN_SLOW_RPM,
+            // With two CPU fans, the smaller maximum counts, since the slowest fan is the one judged.
+            let mut limit = None;
+            for fan in CPU_FANS.into_iter().filter(|f| codes.contains(f)) {
+                match max_speed(source, fan) {
+                    Ok(max) => {
+                        let slow = max / 5 * 2;
+                        limit = Some(limit.map_or(slow, |l: u16| l.min(slow)));
+                    }
+                    Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
+                    Err(_) => {}
+                }
             }
+            limit.unwrap_or(UNKNOWN_SLOW_RPM)
         };
         Ok(Inventory {
             fans: codes,
             sensors,
             has_g_mode,
             slow_cpu_rpm,
+            quiet_cpu_rpm: if measured {
+                slow_cpu_rpm
+            } else {
+                slow_cpu_rpm.min(UNKNOWN_SLOW_RPM)
+            },
         })
     }
 }
@@ -165,11 +181,20 @@ pub struct Reading {
     pub gpu_rpm: Option<u16>,
     pub profile: Option<Profile>,
     pub g_mode: Option<bool>,
+    /// This model has no such item: not a failure.
+    pub no_gpu_sensor: bool,
+    pub no_gpu_fan: bool,
     /// What failed and why, to show the user.
     pub failures: Vec<(&'static str, ReadError)>,
 }
 
 impl Reading {
+    /// The model does not report the CPU items, so there will never be a fan alert.
+    pub fn cpu_not_reported(&self) -> bool {
+        let absent = |f: &(&str, ReadError)| f.1 == ReadError::NotPresent;
+        self.failures.iter().any(absent)
+    }
+
     pub fn take(source: &mut dyn Source, inventory: &Inventory) -> Reading {
         let mut reader = Reader {
             source,
@@ -246,6 +271,8 @@ impl Reading {
             gpu_rpm,
             profile,
             g_mode,
+            no_gpu_sensor: !has_gpu_sensor,
+            no_gpu_fan: gpu_fans.is_empty(),
             failures: reader.failures,
         }
     }

@@ -1,4 +1,4 @@
-use crate::Reading;
+use crate::{Inventory, Profile, Reading};
 use std::time::Duration;
 
 /// Values measured on the G15 5515. Other models change `min_speed` (see `Inventory`).
@@ -8,6 +8,8 @@ pub struct Limits {
     /// Once suspected, only cooling down to this clears it. Otherwise hovering near the limit would hide the problem.
     pub cpu_cool_c: u8,
     pub min_speed: u16,
+    /// Same, while the profile asks for a slow fan.
+    pub min_speed_quiet: u16,
     pub wait: Duration,
     pub failures_in_a_row: u32,
     /// Time without observing (laptop asleep) that restarts the count.
@@ -20,6 +22,7 @@ impl Default for Limits {
             cpu_hot_c: 85,
             cpu_cool_c: 80,
             min_speed: 3_000,
+            min_speed_quiet: 3_000,
             wait: Duration::from_secs(20),
             failures_in_a_row: 3,
             gap: Duration::from_secs(90),
@@ -56,9 +59,10 @@ impl Detector {
     }
 
     /// For the fan of a given laptop.
-    pub fn for_slow_speed(min_speed: u16) -> Detector {
+    pub fn for_laptop(inventory: &Inventory) -> Detector {
         Detector::new(Limits {
-            min_speed,
+            min_speed: inventory.slow_cpu_rpm,
+            min_speed_quiet: inventory.quiet_cpu_rpm,
             ..Limits::default()
         })
     }
@@ -88,7 +92,13 @@ impl Detector {
         } else {
             self.limits.cpu_hot_c
         };
-        if temperature >= hot && speed < self.limits.min_speed {
+        let slow = match reading.profile {
+            Some(Profile::Quiet | Profile::Cool | Profile::LowPower | Profile::Custom) => {
+                self.limits.min_speed_quiet
+            }
+            _ => self.limits.min_speed,
+        };
+        if temperature >= hot && speed < slow {
             self.suspected_since.get_or_insert(now);
         } else {
             self.suspected_since = None;

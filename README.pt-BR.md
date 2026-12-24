@@ -28,7 +28,10 @@
 - Resume as últimas 24 horas: temperatura máxima, média e tempo em cada faixa.
 - Tem uma janela compacta que fica por cima, para jogos em janela ou sem borda.
 - Pode mostrar a temperatura no ícone da bandeja e deixar o número dourado quando o processador esquenta demais, sem notificação para atrapalhar o jogo.
-- Colore o teclado do notebook por zonas, com roda de cores, valores RGB, brilho e quatro efeitos. **Experimental** e desligado de fábrica: só foi testado em simulação.
+- Mostra quanto do processador, da placa de vídeo e da memória está em uso, também na janela compacta. Só lê isso com a janela aberta e não minimizada, e não guarda no histórico.
+- Colore o teclado do notebook por zonas, com roda de cores, doze cores prontas, valores RGB e brilho. **Experimental** e desligado de fábrica: só foi testado em simulação.
+- Tem sete efeitos para o teclado: fixo, respiração, piscar, duas cores, ciclo de cores, arco-íris pelas zonas e calor do processador. São três velocidades, nunca mais rápidas que uma troca por segundo.
+- Apaga as luzes do teclado com um botão, diminui ou apaga na bateria e guarda até quatro temas com nome.
 - Troca a luz do teclado, o modo de energia do Windows e a janela compacta quando abre um jogo que você escolheu, e desfaz tudo depois.
 - Mostra a temperatura em °C ou °F, em cores claras ou escuras.
 
@@ -50,7 +53,7 @@ O FanSentry não substitui a proteção de calor do notebook. Se ele esquentar d
 
 No G15 5515, se o processador ficar a 85 °C ou mais, com a ventoinha dele abaixo de 3.000 RPM por 20 segundos, o FanSentry mostra um aviso com o que fazer: salvar o trabalho, desligar, tirar o carregador e segurar o botão de ligar por 30 segundos.
 
-Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
+Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook. Nos perfis silenciosos, é 1.000 RPM. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
 
 Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
 
@@ -60,7 +63,9 @@ Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade
 
 O FanSentry pergunta ao notebook quais ventoinhas, sensores e perfis ele tem. Por isso deve funcionar em outros modelos com a interface AWCC da Dell. O [driver do Linux](https://docs.kernel.org/wmi/devices/alienware-wmi.html) para essa mesma interface lista os Dell G15, G16, G3 e G5 e os Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 e Aurora.
 
-**Só o G15 5515 foi testado no aparelho de verdade.** Os outros foram testados em simulação. Modelos com duas ventoinhas de CPU ou de GPU mostram a mais lenta de cada par.
+**Só o G15 5515 foi testado no aparelho de verdade.** Os outros foram testados em simulação. Modelos com duas ventoinhas de CPU ou de GPU mostram a mais lenta de cada par. Se o notebook não informa nada da placa de vídeo, a janela diz isso.
+
+**Luzes do teclado:** muitos modelos Dell e Alienware usam o mesmo controlador USB (`187C:0550`), mas com outras zonas. O FanSentry lê as zonas na descrição que o Alienware Command Center deixa em `ProgramData`, ou reconhece o G15 5515 pelo nome. Se nenhum dos dois indicar quatro zonas conhecidas, ele não envia nada e a página avisa. Teclados com luz em cada tecla não são compatíveis.
 
 Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o resultado em um [relato de modelo](https://github.com/RyanLucasC/FanSentry/issues/new?template=model-report.yml):
 
@@ -103,7 +108,7 @@ O simulador funciona em qualquer PC com Windows 11, sem administrador:
 .\fansentry-tray.exe --simulate load
 ```
 
-Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta) e `faulty` (números sem sentido). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
+Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido) e `other-model` (outro modelo). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
 
 ## Usar no terminal
 
@@ -129,7 +134,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Troca entre Balanced e G-Mode. Depois, curva de ventoinha e luzes do teclado. Os detalhes estão no [plano, em inglês](PLAN.md).
+Troca entre Balanced e G-Mode. Depois, curva de ventoinha. As luzes do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 

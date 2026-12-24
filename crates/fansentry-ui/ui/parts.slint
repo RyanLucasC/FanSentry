@@ -141,7 +141,7 @@ export component Choice inherits Rectangle {
                 reject
             }
         }
-        touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+        touch := TouchArea { enabled: root.reachable; mouse-cursor: pointer; clicked => { root.chosen(i); } }
     }
 }
 

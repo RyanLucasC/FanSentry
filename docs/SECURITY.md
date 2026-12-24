@@ -8,7 +8,8 @@ Windows only allows administrators to read the fans. So the main risk is not the
 |---|---|
 | Sending a command to the fans by mistake | The code only knows 8 readings. The control commands do not exist in it |
 | Damaging the keyboard light | Nothing is sent until you turn it on. Only temporary colors exist in the code: no command that saves to the controller, resets it or changes its firmware. The device must match by maker, model, usage and report sizes. After three failures it stops |
-| Another program changing the saved settings | Any program of the same user can write them, so they are read with size limits and in a strict format. Nothing saved is opened or run |
+| Forged keyboard description in `ProgramData` | Any user can add files to that folder. FanSentry only reads a real file, not a link, that belongs to Windows or to the administrators. It can only choose one of the fixed zone sets in the code, and has a size limit. Without four known zones, nothing is sent |
+| Another program changing the saved settings | Any program of the same user can write them, so they are read with size limits and in a strict format, including the keyboard themes. Nothing saved is opened or run |
 | Anti-cheat of games | FanSentry only asks Windows which program is in front. It does not open, read or change the game |
 | Swapping the `.exe` for another one | Installed in `Program Files` (`install.ps1`). While it runs, the file is locked against swapping |
 | Fake library next to the program | Libraries are only loaded from `System32` |

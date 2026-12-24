@@ -12,13 +12,14 @@ use fansentry_core::{tr, trf, History, Language, ReadError};
 use fansentry_games::{
     load_rules, power_mode, running_apps, save_rules, set_power_mode, PowerMode,
 };
-use fansentry_lights::Scene;
+use fansentry_lights::{LightThemes, OnBattery, Scene};
 use fansentry_sim::{Scenario, Simulator};
 use fansentry_ui::LightStatus;
 use fansentry_wmi::{
-    harden_process, load_heat_limit, load_language, load_light, load_light_control,
-    load_light_status, load_theme, load_tray_number, load_unit, local_timestamp, model,
-    save_heat_limit, save_language, save_light, save_light_control, save_theme, save_tray_number,
+    harden_process, load_heat_limit, load_language, load_light, load_light_battery,
+    load_light_control, load_light_status, load_light_themes, load_theme, load_tray_number,
+    load_unit, local_timestamp, model, save_heat_limit, save_language, save_light,
+    save_light_battery, save_light_control, save_light_themes, save_theme, save_tray_number,
     save_unit, Laptop,
 };
 use std::fs::{self, File, OpenOptions};
@@ -73,7 +74,7 @@ fn main() -> ExitCode {
         [] => None,
         ["--simulate", name] if Scenario::by_name(name).is_some() => Scenario::by_name(name),
         _ => {
-            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]"));
+            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]"));
             return ExitCode::from(2);
         }
     };
@@ -142,6 +143,8 @@ fn main() -> ExitCode {
                 .and_then(|text| Scene::from_text(&text))
                 .unwrap_or_default(),
             light_control: load_light_control(),
+            on_battery: OnBattery::from_name(&load_light_battery()),
+            themes: LightThemes::from_text(&load_light_themes()),
             rules: load_rules(),
             save_scene: if real {
                 |s| save_light(&s.to_text())
@@ -149,6 +152,16 @@ fn main() -> ExitCode {
                 |_| ()
             },
             save_light_control: if real { save_light_control } else { |_| () },
+            save_on_battery: if real {
+                |choice| save_light_battery(choice.name())
+            } else {
+                |_| ()
+            },
+            save_themes: if real {
+                |themes| save_light_themes(&themes.to_text())
+            } else {
+                |_| ()
+            },
             light_status: if real {
                 || LightStatus::from_name(&load_light_status())
             } else {

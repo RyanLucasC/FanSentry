@@ -1,8 +1,8 @@
 Temperature and fan monitor for Dell G and Alienware laptops. It does not control the fans. In English, Brazilian Portuguese and Spanish.
 
-**New:** animated opening, summary of the last 24 hours, longer charts, a compact window that stays on top, light and dark colors, and the temperature in the tray icon. FanSentry can also open with Windows and show in gold, without notifications, when the CPU passes the temperature you choose (both off by default).
+**New:** animated opening, summary of the last 24 hours, longer charts, a compact window that stays on top, light and dark colors, and the temperature in the tray icon. FanSentry can also open with Windows and show in gold, without notifications, when the CPU passes the temperature you choose (both off by default). The window also shows CPU, graphics card and memory usage. Laptops without some sensors no longer look like they have a failed reading.
 
-**Experimental:** colors for the laptop keyboard, by zone, and profiles that change the light, the Windows power mode and the compact window when a game opens. The keyboard light is off by default and was only tested in simulation.
+**Experimental:** colors for the laptop keyboard, by zone, and profiles that change the light, the Windows power mode and the compact window when a game opens. The keyboard light has seven effects, three speeds, twelve ready colors and up to four saved themes, and can dim or turn off on battery. It is off by default and was only tested in simulation. If FanSentry does not know the keyboard zones of the laptop, it sends nothing and says so. Keyboards with a light for each key are not supported.
 
 **Install:** download the `.zip`, extract everything, open PowerShell in the extracted folder and run:
 

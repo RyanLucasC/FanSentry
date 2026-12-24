@@ -3,7 +3,9 @@
 use crate::ui::{GameRow, MainWindow};
 use fansentry_core::tr;
 use fansentry_games::{GameRule, PowerMode, Rules, RunningApp};
-use fansentry_lights::{temperature_color, Color, Effect, Scene, ZONES};
+use fansentry_lights::{
+    colors_at, Color, Effect, LightThemes, OnBattery, Scene, Speed, MAX_THEMES, ZONES,
+};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -45,9 +47,13 @@ impl LightStatus {
 pub struct Extras {
     pub scene: Scene,
     pub light_control: bool,
+    pub on_battery: OnBattery,
+    pub themes: LightThemes,
     pub rules: Rules,
     pub save_scene: fn(&Scene),
     pub save_light_control: fn(bool),
+    pub save_on_battery: fn(OnBattery),
+    pub save_themes: fn(&LightThemes),
     pub light_status: fn() -> LightStatus,
     pub save_rules: fn(&Rules) -> bool,
     pub power: fn() -> Option<PowerMode>,
@@ -86,8 +92,9 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
         window.set_zones_now(ModelRc::from(Rc::clone(&p.zones_now)));
         window.set_games(ModelRc::from(Rc::clone(&p.games)));
         window.set_lights_on(p.extras.light_control);
-        window.set_lights_effect(crate::position(&Effect::ALL, &p.extras.scene.effect));
-        window.set_lights_brightness(f32::from(p.extras.scene.brightness) / 100.0);
+        window.set_lights_battery(crate::position(&OnBattery::ALL, &p.extras.on_battery));
+        show_scene(window, &p.extras.scene);
+        show_themes(window, &p.extras.themes);
         window.set_power(-1);
     }
     window.on_color_name(|c| from_slint(c).to_string().into());
@@ -119,6 +126,85 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
             window.set_lights_effect(i);
         }
     });
+    window.on_lights_speed_clicked({
+        let (pages, weak) = share();
+        move |i| {
+            let (Some(&speed), Some(window)) = (Speed::ALL.get(i as usize), weak.upgrade()) else {
+                return;
+            };
+            pages.borrow_mut().change(|scene| scene.speed = speed);
+            window.set_lights_speed(i);
+        }
+    });
+    window.on_lights_lit_clicked({
+        let (pages, weak) = share();
+        move || {
+            let mut p = pages.borrow_mut();
+            p.change(|scene| scene.on = !scene.on);
+            if let Some(window) = weak.upgrade() {
+                window.set_lights_lit(p.extras.scene.on);
+            }
+        }
+    });
+    window.on_lights_battery_clicked({
+        let (pages, weak) = share();
+        move |i| {
+            let (Some(&choice), Some(window)) = (OnBattery::ALL.get(i as usize), weak.upgrade())
+            else {
+                return;
+            };
+            (pages.borrow().extras.save_on_battery)(choice);
+            window.set_lights_battery(i);
+        }
+    });
+    window.on_theme_saved({
+        let (pages, weak) = share();
+        move |name| {
+            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
+                return false;
+            };
+            // Someone saving a theme wants its colors, not the light being off for now.
+            let scene = Scene {
+                on: true,
+                ..p.extras.scene.clone()
+            };
+            let saved = p.extras.themes.save(&name, &scene);
+            if saved {
+                (p.extras.save_themes)(&p.extras.themes);
+                show_themes(&window, &p.extras.themes);
+            }
+            saved
+        }
+    });
+    window.on_theme_picked({
+        let (pages, weak) = share();
+        move |i| {
+            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
+                return;
+            };
+            let Some(theme) = p.extras.themes.0.get(i as usize).cloned() else {
+                return;
+            };
+            for (zone, color) in theme.scene.colors.into_iter().enumerate() {
+                p.zones.set_row_data(zone, to_slint(color));
+            }
+            show_scene(&window, &theme.scene);
+            p.change(|scene| *scene = theme.scene);
+        }
+    });
+    window.on_theme_removed({
+        let (pages, weak) = share();
+        move |i| {
+            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
+                return;
+            };
+            if (i as usize) < p.extras.themes.0.len() {
+                p.extras.themes.0.remove(i as usize);
+                (p.extras.save_themes)(&p.extras.themes);
+                show_themes(&window, &p.extras.themes);
+            }
+        }
+    });
     window.on_lights_brightness_moved({
         let (pages, weak) = share();
         move |value| {
@@ -132,15 +218,20 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
         }
     });
     window.on_zone_painted({
-        let (pages, _) = share();
-        move |zone, color| pages.borrow_mut().paint(zone, from_slint(color))
+        let (pages, weak) = share();
+        move |zone, color| {
+            if let Some(window) = weak.upgrade() {
+                pages.borrow_mut().paint(&window, zone, from_slint(color));
+            }
+        }
     });
     window.on_zone_typed({
-        let (pages, _) = share();
+        let (pages, weak) = share();
         move |zone, text| {
             let digits = text.trim().trim_start_matches('#');
-            if let Some(color) = Color::from_hex(&format!("#{digits}")) {
-                pages.borrow_mut().paint(zone, color);
+            let color = Color::from_hex(&format!("#{digits}"));
+            if let (Some(color), Some(window)) = (color, weak.upgrade()) {
+                pages.borrow_mut().paint(&window, zone, color);
             }
         }
     });
@@ -219,7 +310,12 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
         let (pages, _) = share();
         move |i, light| {
             let mut p = pages.borrow_mut();
-            let scene = (light == 1).then(|| p.extras.scene.to_text());
+            // The colors, even if the light is off for now.
+            let scene = Scene {
+                on: true,
+                ..p.extras.scene.clone()
+            };
+            let scene = (light == 1).then(|| scene.to_text());
             p.edit_game(i, |game| game.scene = scene);
         }
     });
@@ -231,7 +327,7 @@ impl Pages {
     pub fn tick(&mut self, window: &MainWindow, cpu_c: Option<u8>) {
         self.save();
         if window.get_lights_open() {
-            for (i, color) in preview(&self.extras.scene, self.began.elapsed(), cpu_c)
+            for (i, color) in colors_at(&self.extras.scene, cpu_c, self.began.elapsed())
                 .into_iter()
                 .enumerate()
             {
@@ -265,8 +361,12 @@ impl Pages {
         self.unsaved = true;
     }
 
-    /// Paints a zone, or all of them with a negative number.
-    fn paint(&mut self, zone: i32, color: Color) {
+    /// Paints a zone, or all of them with a negative number. After the zones comes the second color.
+    fn paint(&mut self, window: &MainWindow, zone: i32, color: Color) {
+        if zone == ZONES as i32 {
+            self.change(|scene| scene.second = color);
+            window.set_second(to_slint(color));
+        }
         for i in (0..ZONES).filter(|i| zone < 0 || zone as usize == *i) {
             self.change(|scene| scene.colors[i] = color);
             self.zones.set_row_data(i, to_slint(color));
@@ -301,6 +401,20 @@ impl Pages {
     }
 }
 
+fn show_scene(window: &MainWindow, scene: &Scene) {
+    window.set_lights_lit(scene.on);
+    window.set_lights_effect(crate::position(&Effect::ALL, &scene.effect));
+    window.set_lights_speed(crate::position(&Speed::ALL, &scene.speed));
+    window.set_lights_brightness(f32::from(scene.brightness) / 100.0);
+    window.set_second(to_slint(scene.second));
+}
+
+fn show_themes(window: &MainWindow, themes: &LightThemes) {
+    let names: Vec<SharedString> = themes.0.iter().map(|t| (&t.name).into()).collect();
+    window.set_light_themes_full(names.len() >= MAX_THEMES);
+    window.set_light_themes(ModelRc::new(VecModel::from(names)));
+}
+
 fn rows(rules: &Rules) -> Vec<GameRow> {
     rules
         .0
@@ -324,9 +438,9 @@ fn note(on: bool, status: LightStatus) -> &'static str {
             "Aún en pruebas. Actívalo para elegir los colores del teclado del portátil.",
         ),
         LightStatus::NotFound => tr(
-            "The light control of this laptop was not found.",
-            "Não encontrei o controle de luz deste notebook.",
-            "No se encontró el control de luz de este portátil.",
+            "FanSentry does not know the keyboard light of this laptop, so it changes nothing.",
+            "O FanSentry não conhece a luz do teclado deste notebook e não muda nada.",
+            "FanSentry no conoce la luz del teclado de este portátil y no cambia nada.",
         ),
         LightStatus::Failed => tr(
             "The keyboard did not accept the change. Turn this off and on to try again.",
@@ -341,29 +455,6 @@ fn note(on: bool, status: LightStatus) -> &'static str {
     }
 }
 
-/// Close to what the keyboard shows at a moment of the effect.
-fn preview(scene: &Scene, elapsed: Duration, cpu_c: Option<u8>) -> [Color; ZONES] {
-    let seconds = elapsed.as_secs_f32();
-    let brightness = f32::from(scene.brightness) / 100.0;
-    let colors = match scene.effect {
-        Effect::Static | Effect::Breathing => scene.colors,
-        Effect::ColorCycle => {
-            // Two seconds between each of the six colors of the rainbow.
-            let hue = seconds * 30.0 % 360.0;
-            [crate::wheel::pure(hue).map(|c| (c * 255.0) as u8); ZONES]
-                .map(|[r, g, b]| Color::new(r, g, b))
-        }
-        Effect::Temperature => [temperature_color(cpu_c); ZONES],
-    };
-    let strength = if scene.effect == Effect::Breathing {
-        brightness * (seconds % 4.0 / 2.0 - 1.0).abs()
-    } else {
-        brightness
-    };
-    let dim = |c: u8| (f32::from(c) * strength).round() as u8;
-    colors.map(|c| Color::new(dim(c.r), dim(c.g), dim(c.b)))
-}
-
 fn to_slint(c: Color) -> slint::Color {
     slint::Color::from_rgb_u8(c.r, c.g, c.b)
 }
@@ -375,25 +466,6 @@ fn from_slint(c: slint::Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_preview_follows_the_effect() {
-        let mut scene = Scene {
-            brightness: 50,
-            ..Scene::default()
-        };
-        let at = |scene: &Scene, s, c| preview(scene, Duration::from_secs(s), c)[0].to_string();
-        assert_eq!(at(&scene, 0, None), "#808080");
-        scene.effect = Effect::Breathing;
-        assert_eq!(
-            (at(&scene, 0, None), at(&scene, 2, None)),
-            ("#808080".into(), "#000000".into())
-        );
-        scene.effect = Effect::ColorCycle;
-        assert_eq!(at(&scene, 4, None), "#008000");
-        scene.effect = Effect::Temperature;
-        assert_ne!(at(&scene, 0, Some(40)), at(&scene, 0, Some(95)));
-    }
 
     #[test]
     fn status_names_come_back() {

@@ -21,7 +21,7 @@ Options for record:
 
 For both commands:
   --simulate SCENARIO              uses a simulated laptop:
-                                   idle, load, g-mode, stuck, silent or faulty
+                                   idle, load, g-mode, stuck, silent, faulty or other-model
   --lang en|pt|es                  language (default: the one chosen in the window, or Windows')
 
 FanSentry only reads. It changes nothing on the laptop.";
@@ -38,7 +38,7 @@ Opções de record:
 
 Nos dois comandos:
   --simulate CENARIO               usa um notebook simulado:
-                                   idle, load, g-mode, stuck, silent ou faulty
+                                   idle, load, g-mode, stuck, silent, faulty ou other-model
   --lang en|pt|es                  idioma (padrão: o escolhido na janela, ou o do Windows)
 
 O FanSentry só lê. Ele não muda nada no notebook.";
@@ -55,7 +55,7 @@ Opciones de record:
 
 En los dos comandos:
   --simulate ESCENARIO             usa un portátil simulado:
-                                   idle, load, g-mode, stuck, silent o faulty
+                                   idle, load, g-mode, stuck, silent, faulty u other-model
   --lang en|pt|es                  idioma (por defecto: el elegido en la ventana, o el de Windows)
 
 FanSentry solo lee. No cambia nada en el portátil.";
@@ -221,7 +221,10 @@ fn status(o: &Options) -> Result<ExitCode, String> {
                 (u32::from(rpm) * 100 + u32::from(max) / 2) / u32::from(max)
             )),
             Err(e) => {
-                l.failures.push((name, e));
+                // Some models do not report it, and nothing is wrong with them.
+                if e.is_fatal() {
+                    l.failures.push((name, e));
+                }
                 None
             }
         }
@@ -268,8 +271,8 @@ fn status(o: &Options) -> Result<ExitCode, String> {
         "Graphics card    {:>11}   {:>11}   {}",
         "Placa de vídeo   {:>11}   {:>11}   {}",
         "Tarjeta gráfica  {:>11}   {:>11}   {}",
-        text(l.gpu_c.map(temperature), ""),
-        text(l.gpu_rpm, " RPM"),
+        optional(l.no_gpu_sensor, text(l.gpu_c.map(temperature), "")),
+        optional(l.no_gpu_fan, text(l.gpu_rpm, " RPM")),
         gpu.unwrap_or_default()
     );
     say!(
@@ -318,6 +321,15 @@ fn status(o: &Options) -> Result<ExitCode, String> {
     })
 }
 
+/// An item that this model does not have is a dash, not a failed reading.
+fn optional(absent: bool, text: String) -> String {
+    if absent {
+        "–".into()
+    } else {
+        text
+    }
+}
+
 fn record(o: &Options) -> Result<ExitCode, String> {
     let path = match &o.file {
         Some(c) => c.clone(),
@@ -349,7 +361,7 @@ fn record(o: &Options) -> Result<ExitCode, String> {
     );
 
     let began = Instant::now();
-    let mut detector = Detector::for_slow_speed(inventory.slow_cpu_rpm);
+    let mut detector = Detector::for_laptop(&inventory);
     let mut previous = State::Normal;
     loop {
         let round = Instant::now();
@@ -361,8 +373,8 @@ fn record(o: &Options) -> Result<ExitCode, String> {
             "{timestamp}   CPU {} {}   GPU {} {}",
             text(l.cpu_c.map(temperature), ""),
             text(l.cpu_rpm, " RPM"),
-            text(l.gpu_c.map(temperature), ""),
-            text(l.gpu_rpm, " RPM")
+            optional(l.no_gpu_sensor, text(l.gpu_c.map(temperature), "")),
+            optional(l.no_gpu_fan, text(l.gpu_rpm, " RPM"))
         );
         if state != previous {
             notify(state);

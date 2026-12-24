@@ -1,7 +1,7 @@
 //! Keyboard that exists only in memory.
 
 use crate::protocol::Command;
-use crate::{Color, LightError, Transport, ZONES, ZONE_IDS};
+use crate::{Color, LightError, Transport, ZONES, ZONE_ID_SETS};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -38,7 +38,7 @@ impl SimulatedKeyboard {
 
     /// Every color that the zone goes through. Empty if it is off.
     pub fn steps(&self, zone: usize) -> Vec<Color> {
-        ZONE_IDS
+        ZONE_ID_SETS[0]
             .get(zone)
             .and_then(|id| self.state().playing.get(id).cloned())
             .unwrap_or_default()
