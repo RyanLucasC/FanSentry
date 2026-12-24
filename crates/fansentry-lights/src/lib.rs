@@ -20,8 +20,7 @@ use std::time::{Duration, Instant};
 
 /// Ids used by the four-zone keyboards of this family, left to right. No other id is ever sent.
 ///
-/// The first is how Dell's own software describes the 5515. It is not confirmed that the
-/// controller uses the same numbers: the `identify_zones` example tries every set.
+/// The first is how Dell's own software describes the 5515, confirmed on the laptop.
 pub const ZONE_ID_SETS: [[u8; ZONES]; 3] = [
     [0x08, 0x09, 0x0A, 0x0B],
     [0x00, 0x01, 0x02, 0x03],
