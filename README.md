@@ -19,7 +19,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/comparison-dark.svg">
-    <img src="docs/brand/comparison-light.svg" alt="FanSentry uses 6 MB of memory in the background and 16 MB on disk. Alienware Command Center uses at least 340 MB of memory and 1.1 GB on disk." width="800">
+    <img src="docs/brand/comparison-light.svg" alt="FanSentry uses 6 MB of memory in the background and 17 MB on disk. Alienware Command Center uses at least 340 MB of memory and 1.1 GB on disk." width="800">
   </picture>
 </p>
 
@@ -29,10 +29,11 @@
 
 Dell's official program for these laptops, Alienware Command Center, does a lot. For someone who only wants to follow temperature and fans, it is heavy. FanSentry does that part and stays out of the way.
 
-**How the numbers were measured:** on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry 0.4.1 stayed at 4 MB and Command Center went from 343 to 956 MB. The next version also has a small process that opens FanSentry again after a crash: the two together stayed at 5.6 MB for 1 minute. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also has a fan curve, more thermal profiles and overclocking.
+**How the numbers were measured:** on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry 0.4.1 stayed at 4 MB and Command Center went from 343 to 956 MB. Version 0.5.0 also has a small process that opens FanSentry again after a crash: a test build stayed at 5.6 MB for 1 minute, with both processes. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also has a fan curve, more thermal profiles and overclocking.
 
 ## What it does
 
+- **Balanced or G-Mode:** one click in the window or in the tray menu. Only on the Dell G15 5515.
 - **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel.
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
 - **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
@@ -41,7 +42,7 @@ Dell's official program for these laptops, Alienware Command Center, does a lot.
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
 - **Three languages:** English, Brazilian Portuguese and Spanish.
 
-**Version 0.4.1 does not control the fans.** The next version will switch between **Balanced** and **G-Mode**, only on the Dell G15 5515 and only if you choose to. It was tested once on the real laptop, on December 24, 2026, in both directions.
+**It only changes the mode when you choose to.** Each change is checked, and a failure is shown. The switch was tested once on the real G15 5515, on December 24, 2026, in both directions. On other models FanSentry only reads the fans.
 
 Both modes belong to the laptop, which keeps driving the fans even if FanSentry closes. FanSentry never sets a fan speed itself. It uses no network, collects no data and installs no driver.
 
@@ -71,9 +72,9 @@ On the G15 5515, if the CPU stays at 85 °C or more with its fan below 3,000 RPM
 
 On other models the limit is 40% of the maximum speed the laptop reports. In quiet profiles it is 1,000 RPM. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
 
-This alert was tested in simulation, not with a fan that was really stuck. The graphics card fan is shown, but does not raise this alert yet. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
+This alert was tested in simulation, not with a fan that was really stuck. On the G15 5515 it also showed up under heavy use, when Balanced took up to 3 minutes to speed the fan up, and went away by itself. The graphics card fan is shown, but does not raise this alert yet. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
 
-The next version will also have an option, off by default, to turn G-Mode on once when this happens to the CPU fan. Whether that frees a stuck fan on the G15 5515 is not known yet.
+An option in Settings, off by default, turns G-Mode on once when this happens to the CPU fan. It was only tested in simulation. Whether that frees a stuck fan on the G15 5515 is not known yet.
 
 </details>
 
@@ -104,10 +105,10 @@ Have one of them? Run this in a PowerShell window opened as administrator and se
 
 The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself, but you can turn that on in Settings.
 
-To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com):
+To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com) with the name of the file you downloaded:
 
 ```powershell
-gh attestation verify FanSentry-0.4.1-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-VERSION-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 To uninstall:
@@ -128,7 +129,7 @@ The simulator runs on any Windows 11 PC, without administrator rights:
 .\fansentry-tray.exe --simulate load
 ```
 
-Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent`, `faulty`, `other-model` and, from the next version on, `mode-fails`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
+Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent`, `faulty`, `other-model` and `mode-fails`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
 
 ## Use it in the terminal
 
@@ -154,7 +155,7 @@ Protections, known limits and sources are in [docs/SECURITY.md](docs/SECURITY.md
 
 ## What is next
 
-Publishing the switch between Balanced and G-Mode. After that, a fan curve. The keyboard light effects still need a test on the laptop. Details are in the [plan](PLAN.md).
+A test of the keyboard light effects on the laptop. After that, a fan curve. Details are in the [plan](PLAN.md).
 
 ## License
 
