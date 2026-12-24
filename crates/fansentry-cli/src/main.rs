@@ -1,76 +1,148 @@
 use fansentry_core::{
-    rotacao_maxima, Detector, Erro, Estado, Fonte, Historico, Inventario, Leitura, VENTOINHA_CPU,
-    VENTOINHA_GPU, VERSAO,
+    max_speed, tr, trf, Detector, History, Inventory, Language, ReadError, Reading, Source, State,
+    CPU_FAN, GPU_FAN, VERSION,
 };
-use fansentry_sim::{Cenario, Simulador};
-use fansentry_wmi::{hora_local, modelo, proteger_processo, Notebook};
+use fansentry_sim::{Scenario, Simulator};
+use fansentry_wmi::{harden_process, load_language, local_timestamp, model, Laptop};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const AJUDA: &str = "\
+const HELP_EN: &str = "\
+Usage:
+  fansentry status                 shows temperature and fan speed now
+  fansentry record                 records the history until you press Ctrl+C
+
+Options for record:
+  --interval SECONDS               time between readings, from 1 to 60 (default: 2)
+  --for SECONDS                    stops by itself after this long
+  --file PATH                      where to record (default: %LOCALAPPDATA%\\FanSentry\\history.csv)
+
+For both commands:
+  --simulate SCENARIO              uses a simulated laptop:
+                                   idle, load, g-mode, stuck, silent or faulty
+  --lang en|pt|es                  language (default: the one chosen in the window, or Windows')
+
+FanSentry only reads. It changes nothing on the laptop.";
+
+const HELP_PT: &str = "\
 Uso:
   fansentry status                 mostra temperatura e rotação agora
-  fansentry registrar              grava o histórico até você apertar Ctrl+C
+  fansentry record                 grava o histórico até você apertar Ctrl+C
 
-Opções de registrar:
-  --intervalo SEGUNDOS             tempo entre leituras, de 1 a 60 (padrão: 2)
-  --por SEGUNDOS                   para sozinho depois desse tempo
-  --arquivo CAMINHO                onde gravar (padrão: %LOCALAPPDATA%\\FanSentry\\historico.csv)
+Opções de record:
+  --interval SEGUNDOS              tempo entre leituras, de 1 a 60 (padrão: 2)
+  --for SEGUNDOS                   para sozinho depois desse tempo
+  --file CAMINHO                   onde gravar (padrão: %LOCALAPPDATA%\\FanSentry\\history.csv)
 
 Nos dois comandos:
-  --simular CENARIO                usa um notebook simulado:
-                                   parado, carga, g-mode, travado, mudo ou defeito
+  --simulate CENARIO               usa um notebook simulado:
+                                   idle, load, g-mode, stuck, silent ou faulty
+  --lang en|pt|es                  idioma (padrão: o escolhido na janela, ou o do Windows)
 
 O FanSentry só lê. Ele não muda nada no notebook.";
 
-#[derive(Debug, PartialEq, Eq)]
-struct Opcoes {
-    registrar: bool,
-    simular: Option<Cenario>,
-    intervalo: Duration,
-    por: Option<Duration>,
-    arquivo: Option<PathBuf>,
+const HELP_ES: &str = "\
+Uso:
+  fansentry status                 muestra la temperatura y la velocidad ahora
+  fansentry record                 guarda el historial hasta que pulses Ctrl+C
+
+Opciones de record:
+  --interval SEGUNDOS              tiempo entre lecturas, de 1 a 60 (por defecto: 2)
+  --for SEGUNDOS                   se detiene solo después de ese tiempo
+  --file RUTA                      dónde guardar (por defecto: %LOCALAPPDATA%\\FanSentry\\history.csv)
+
+En los dos comandos:
+  --simulate ESCENARIO             usa un portátil simulado:
+                                   idle, load, g-mode, stuck, silent o faulty
+  --lang en|pt|es                  idioma (por defecto: el elegido en la ventana, o el de Windows)
+
+FanSentry solo lee. No cambia nada en el portátil.";
+
+macro_rules! say {
+    ($($t:tt)*) => { println!("{}", trf!($($t)*)) };
+}
+macro_rules! complain {
+    ($($t:tt)*) => { eprintln!("{}", trf!($($t)*)) };
 }
 
-/// `Ok(None)` significa mostrar a ajuda.
-fn interpretar(argumentos: &[String]) -> Result<Option<Opcoes>, String> {
-    let mut itens = argumentos.iter();
-    let registrar = match itens.next().map(String::as_str) {
+#[derive(Debug, PartialEq, Eq)]
+struct Options {
+    record: bool,
+    simulate: Option<Scenario>,
+    interval: Duration,
+    run_for: Option<Duration>,
+    file: Option<PathBuf>,
+}
+
+/// `Ok(None)` means show the help.
+fn parse_args(arguments: &[String]) -> Result<Option<Options>, String> {
+    let mut itens = arguments.iter();
+    let record = match itens.next().map(String::as_str) {
         Some("status") => false,
-        Some("registrar") => true,
-        None | Some("ajuda" | "--help" | "-h") => return Ok(None),
-        Some(outro) => return Err(format!("comando desconhecido: {outro}")),
-    };
-    let mut o = Opcoes {
-        registrar,
-        simular: None,
-        intervalo: Duration::from_secs(2),
-        por: None,
-        arquivo: None,
-    };
-    while let Some(opcao) = itens.next() {
-        let so_registrar = ["--intervalo", "--por", "--arquivo"].contains(&opcao.as_str());
-        if opcao != "--simular" && !(so_registrar && registrar) {
-            return Err(format!("opção desconhecida neste comando: {opcao}"));
+        Some("record") => true,
+        None | Some("help" | "--help" | "-h") => return Ok(None),
+        Some(other) => {
+            return Err(trf!(
+                "unknown command: {other}",
+                "comando desconhecido: {other}",
+                "comando desconocido: {other}"
+            ))
         }
-        let valor = itens
-            .next()
-            .ok_or_else(|| format!("faltou o valor de {opcao}"))?;
-        let segundos = |limite: u64| match valor.parse::<u64>() {
-            Ok(n) if (1..=limite).contains(&n) => Ok(Duration::from_secs(n)),
-            _ => Err(format!("{opcao} aceita de 1 a {limite} segundos")),
+    };
+    let mut o = Options {
+        record,
+        simulate: None,
+        interval: Duration::from_secs(2),
+        run_for: None,
+        file: None,
+    };
+    while let Some(option) = itens.next() {
+        let record_only = ["--interval", "--for", "--file"].contains(&option.as_str());
+        if !["--simulate", "--lang"].contains(&option.as_str()) && !(record_only && record) {
+            return Err(trf!(
+                "unknown option for this command: {option}",
+                "opção desconhecida neste comando: {option}",
+                "opción desconocida en este comando: {option}"
+            ));
+        }
+        let value = itens.next().ok_or_else(|| {
+            trf!(
+                "missing value for {option}",
+                "faltou o valor de {option}",
+                "falta el valor de {option}"
+            )
+        })?;
+        let seconds = |limit: u64| match value.parse::<u64>() {
+            Ok(n) if (1..=limit).contains(&n) => Ok(Duration::from_secs(n)),
+            _ => Err(trf!(
+                "{option} accepts 1 to {limit} seconds",
+                "{option} aceita de 1 a {limit} segundos",
+                "{option} acepta de 1 a {limit} segundos"
+            )),
         };
-        match opcao.as_str() {
-            "--intervalo" => o.intervalo = segundos(60)?,
-            "--por" => o.por = Some(segundos(86_400)?),
-            "--arquivo" => o.arquivo = Some(PathBuf::from(valor)),
+        match option.as_str() {
+            "--interval" => o.interval = seconds(60)?,
+            "--for" => o.run_for = Some(seconds(86_400)?),
+            "--lang" => Language::from_code(value)
+                .ok_or_else(|| {
+                    trf!(
+                        "unknown language: {value}",
+                        "idioma desconhecido: {value}",
+                        "idioma desconocido: {value}"
+                    )
+                })?
+                .set(),
+            "--file" => o.file = Some(PathBuf::from(value)),
             _ => {
-                o.simular = Some(
-                    Cenario::por_nome(valor)
-                        .ok_or_else(|| format!("cenário desconhecido: {valor}"))?,
-                )
+                o.simulate = Some(Scenario::by_name(value).ok_or_else(|| {
+                    trf!(
+                        "unknown scenario: {value}",
+                        "cenário desconhecido: {value}",
+                        "escenario desconocido: {value}"
+                    )
+                })?)
             }
         }
     }
@@ -78,156 +150,229 @@ fn interpretar(argumentos: &[String]) -> Result<Option<Opcoes>, String> {
 }
 
 fn main() -> ExitCode {
-    proteger_processo();
-    let argumentos: Vec<String> = std::env::args().skip(1).collect();
-    let opcoes = match interpretar(&argumentos) {
+    harden_process();
+    load_language().set();
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse_args(&arguments) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            println!("FanSentry {VERSAO}\n\n{AJUDA}");
+            println!("FanSentry {VERSION}\n\n{}", tr(HELP_EN, HELP_PT, HELP_ES));
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("{e}\n\n{AJUDA}");
+            eprintln!("{e}\n\n{}", tr(HELP_EN, HELP_PT, HELP_ES));
             return ExitCode::from(2);
         }
     };
-    let resultado = if opcoes.registrar {
-        registrar(&opcoes)
+    let result = if options.record {
+        record(&options)
     } else {
-        status(&opcoes)
+        status(&options)
     };
-    match resultado {
-        Ok(codigo) => codigo,
+    match result {
+        Ok(code) => code,
         Err(e) => {
-            eprintln!("Erro: {e}");
+            complain!("Error: {e}", "Erro: {e}", "Error: {e}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn explicar(e: Erro) -> String {
+fn explain(e: ReadError) -> String {
     match e {
-        Erro::SemPermissao => {
-            format!("{e}.\nAbra o terminal como administrador e tente de novo.")
+        ReadError::NoPermission => {
+            trf!(
+                "{e}.\nOpen the terminal as administrator and try again.",
+                "{e}.\nAbra o terminal como administrador e tente de novo.",
+                "{e}.\nAbre la terminal como administrador e inténtalo de nuevo."
+            )
         }
         _ => format!("{e}."),
     }
 }
 
-fn abrir(o: &Opcoes) -> Result<(Box<dyn Fonte>, Inventario), String> {
-    let mut fonte: Box<dyn Fonte> = match o.simular {
-        Some(c) => Box::new(Simulador::novo(c)),
-        None => Box::new(Notebook::conectar().map_err(explicar)?),
+fn open(o: &Options) -> Result<(Box<dyn Source>, Inventory), String> {
+    let mut source: Box<dyn Source> = match o.simulate {
+        Some(c) => Box::new(Simulator::new(c)),
+        None => Box::new(Laptop::connect().map_err(explain)?),
     };
-    let inventario = Inventario::descobrir(fonte.as_mut()).map_err(explicar)?;
-    Ok((fonte, inventario))
+    let inventory = Inventory::discover(source.as_mut()).map_err(explain)?;
+    Ok((source, inventory))
 }
 
-fn texto(valor: Option<impl ToString>, unidade: &str) -> String {
-    match valor {
-        Some(v) => format!("{}{unidade}", v.to_string()),
-        None => "sem leitura".into(),
+fn text(value: Option<impl ToString>, unit: &str) -> String {
+    match value {
+        Some(v) => format!("{}{unit}", v.to_string()),
+        None => tr("no reading", "sem leitura", "sin lectura").into(),
     }
 }
 
-fn status(o: &Opcoes) -> Result<ExitCode, String> {
-    let (mut fonte, inventario) = abrir(o)?;
-    let mut l = Leitura::obter(fonte.as_mut(), &inventario);
-    let mut porcento = |nome, ventoinha, rpm: Option<u16>| {
+fn status(o: &Options) -> Result<ExitCode, String> {
+    let (mut source, inventory) = open(o)?;
+    let mut l = Reading::take(source.as_mut(), &inventory);
+    let mut percent = |name, fan, rpm: Option<u16>| {
         let rpm = rpm?;
-        match rotacao_maxima(fonte.as_mut(), ventoinha) {
-            Ok(maxima) => Some(format!(
-                "{}% de {maxima}",
-                (u32::from(rpm) * 100 + u32::from(maxima) / 2) / u32::from(maxima)
+        match max_speed(source.as_mut(), fan) {
+            Ok(max) => Some(trf!(
+                "{}% of {max}",
+                "{}% de {max}",
+                "{}% de {max}",
+                (u32::from(rpm) * 100 + u32::from(max) / 2) / u32::from(max)
             )),
             Err(e) => {
-                l.falhas.push((nome, e));
+                l.failures.push((name, e));
                 None
             }
         }
     };
-    let cpu = porcento("rotação máxima da CPU", VENTOINHA_CPU, l.cpu_rpm);
-    let gpu = porcento("rotação máxima da GPU", VENTOINHA_GPU, l.gpu_rpm);
-    let nome = match o.simular {
-        Some(_) => "Notebook simulado".into(),
-        None => modelo().unwrap_or_else(|| "Modelo não informado".into()),
+    let cpu = percent(
+        tr(
+            "CPU max speed",
+            "rotação máxima da CPU",
+            "velocidad máxima de la CPU",
+        ),
+        CPU_FAN,
+        l.cpu_rpm,
+    );
+    let gpu = percent(
+        tr(
+            "GPU max speed",
+            "rotação máxima da GPU",
+            "velocidad máxima de la GPU",
+        ),
+        GPU_FAN,
+        l.gpu_rpm,
+    );
+    let name = match o.simulate {
+        Some(_) => tr("Simulated laptop", "Notebook simulado", "Portátil simulado").into(),
+        None => model().unwrap_or_else(|| {
+            tr(
+                "Model not reported",
+                "Modelo não informado",
+                "Modelo no informado",
+            )
+            .into()
+        }),
     };
-    println!("{nome}\n");
-    println!(
+    println!("{name}\n");
+    say!(
+        "CPU              {:>11}   {:>11}   {}",
         "Processador      {:>11}   {:>11}   {}",
-        texto(l.cpu_c, " °C"),
-        texto(l.cpu_rpm, " RPM"),
+        "Procesador       {:>11}   {:>11}   {}",
+        text(l.cpu_c, " °C"),
+        text(l.cpu_rpm, " RPM"),
         cpu.unwrap_or_default()
     );
-    println!(
+    say!(
+        "Graphics card    {:>11}   {:>11}   {}",
         "Placa de vídeo   {:>11}   {:>11}   {}",
-        texto(l.gpu_c, " °C"),
-        texto(l.gpu_rpm, " RPM"),
+        "Tarjeta gráfica  {:>11}   {:>11}   {}",
+        text(l.gpu_c, " °C"),
+        text(l.gpu_rpm, " RPM"),
         gpu.unwrap_or_default()
     );
-    println!("Perfil           {}", texto(l.perfil, ""));
-    let g = l.g_mode.map(|g| if g { "ligado" } else { "desligado" });
-    println!("G-Mode           {}", texto(g, ""));
-    for (nome, erro) in &l.falhas {
-        eprintln!("Falhou: {nome}: {erro}");
+    say!(
+        "Profile          {}",
+        "Perfil           {}",
+        "Perfil           {}",
+        text(l.profile, "")
+    );
+    let g = l.g_mode.map(|g| {
+        if g {
+            tr("on", "ligado", "activado")
+        } else {
+            tr("off", "desligado", "desactivado")
+        }
+    });
+    println!("G-Mode           {}", text(g, ""));
+    for (name, error) in &l.failures {
+        complain!(
+            "Failed: {name}: {error}",
+            "Falhou: {name}: {error}",
+            "Falló: {name}: {error}"
+        );
     }
-    Ok(if l.falhas.is_empty() {
+    Ok(if l.failures.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
 }
 
-fn registrar(o: &Opcoes) -> Result<ExitCode, String> {
-    let caminho = match &o.arquivo {
+fn record(o: &Options) -> Result<ExitCode, String> {
+    let path = match &o.file {
         Some(c) => c.clone(),
-        None => Historico::caminho_padrao().ok_or("não achei a pasta LOCALAPPDATA")?,
+        None => History::default_path().ok_or(tr(
+            "LOCALAPPDATA folder not found",
+            "não achei a pasta LOCALAPPDATA",
+            "no encontré la carpeta LOCALAPPDATA",
+        ))?,
     };
-    let (mut fonte, inventario) = abrir(o)?;
-    let gravar = |e: std::io::Error| format!("não consegui gravar o histórico: {e}");
-    let mut historico = Historico::abrir(&caminho).map_err(gravar)?;
-    println!("Gravando em {}", caminho.display());
-    println!("Aperte Ctrl+C para parar.\n");
+    let (mut source, inventory) = open(o)?;
+    let record = |e: std::io::Error| {
+        trf!(
+            "could not record the history: {e}",
+            "não consegui gravar o histórico: {e}",
+            "no se pudo guardar el historial: {e}"
+        )
+    };
+    let mut history = History::open(&path).map_err(record)?;
+    say!(
+        "Recording to {}",
+        "Gravando em {}",
+        "Guardando en {}",
+        path.display()
+    );
+    say!(
+        "Press Ctrl+C to stop.\n",
+        "Aperte Ctrl+C para parar.\n",
+        "Pulsa Ctrl+C para parar.\n"
+    );
 
-    let inicio = Instant::now();
+    let began = Instant::now();
     let mut detector = Detector::default();
-    let mut anterior = Estado::Normal;
+    let mut previous = State::Normal;
     loop {
-        let volta = Instant::now();
-        let l = Leitura::obter(fonte.as_mut(), &inventario);
-        let estado = detector.observar(inicio.elapsed(), &l);
-        let hora = hora_local();
-        historico.gravar(&hora, &l, estado).map_err(gravar)?;
+        let round = Instant::now();
+        let l = Reading::take(source.as_mut(), &inventory);
+        let state = detector.observe(began.elapsed(), &l);
+        let timestamp = local_timestamp();
+        history.record(&timestamp, &l, state).map_err(record)?;
         println!(
-            "{hora}   CPU {} {}   GPU {} {}",
-            texto(l.cpu_c, " °C"),
-            texto(l.cpu_rpm, " RPM"),
-            texto(l.gpu_c, " °C"),
-            texto(l.gpu_rpm, " RPM")
+            "{timestamp}   CPU {} {}   GPU {} {}",
+            text(l.cpu_c, " °C"),
+            text(l.cpu_rpm, " RPM"),
+            text(l.gpu_c, " °C"),
+            text(l.gpu_rpm, " RPM")
         );
-        if estado != anterior {
-            avisar(estado);
-            anterior = estado;
+        if state != previous {
+            notify(state);
+            previous = state;
         }
-        if o.por.is_some_and(|limite| inicio.elapsed() >= limite) {
+        if o.run_for.is_some_and(|limit| began.elapsed() >= limit) {
             return Ok(ExitCode::SUCCESS);
         }
-        thread::sleep(o.intervalo.saturating_sub(volta.elapsed()));
+        thread::sleep(o.interval.saturating_sub(round.elapsed()));
     }
 }
 
-fn avisar(estado: Estado) {
-    match estado {
-        Estado::Travada => println!(
+fn notify(state: State) {
+    match state {
+        State::Stuck => say!(
+            "\nWARNING: the CPU fan may be stuck. The CPU is hot and the fan does not speed up.\n\
+             Save your work. If it does not improve: shut down the laptop, unplug the charger and\n\
+             hold the power button for 30 seconds.\n",
             "\nATENÇÃO: a ventoinha da CPU pode estar travada. A CPU está quente e a rotação não sobe.\n\
              Salve seu trabalho. Se não melhorar: desligue o notebook, tire o carregador e\n\
-             segure o botão de ligar por 30 segundos.\n"
+             segure o botão de ligar por 30 segundos.\n",
+            "\nATENCIÓN: el ventilador de la CPU puede estar atascado. La CPU está caliente y el ventilador no acelera.\n\
+             Guarda tu trabajo. Si no mejora: apaga el portátil, desconecta el cargador y\n\
+             mantén pulsado el botón de encendido 30 segundos.\n"
         ),
-        Estado::SemLeitura => println!(
-            "\nATENÇÃO: várias leituras seguidas falharam. Não dá para saber se as ventoinhas estão bem.\n"
+        State::NoReading => say!("\nWARNING: several readings in a row failed. There is no way to tell whether the fans are fine.\n", "\nATENÇÃO: várias leituras seguidas falharam. Não dá para saber se as ventoinhas estão bem.\n", "\nATENCIÓN: fallaron varias lecturas seguidas. No se puede saber si los ventiladores están bien.\n"
         ),
-        Estado::Suspeita => println!("CPU quente com rotação baixa. Observando."),
-        Estado::Normal => println!("Voltou ao normal."),
+        State::Suspected => say!("Hot CPU with a slow fan. Watching.", "CPU quente com rotação baixa. Observando.", "CPU caliente con el ventilador lento. Observando."),
+        State::Normal => say!("Back to normal.", "Voltou ao normal.", "Volvió a la normalidad."),
     }
 }
 
@@ -235,33 +380,33 @@ fn avisar(estado: Estado) {
 mod tests {
     use super::*;
 
-    fn ler(texto: &str) -> Result<Option<Opcoes>, String> {
-        let itens: Vec<String> = texto.split_whitespace().map(String::from).collect();
-        interpretar(&itens)
+    fn read(text: &str) -> Result<Option<Options>, String> {
+        let itens: Vec<String> = text.split_whitespace().map(String::from).collect();
+        parse_args(&itens)
     }
 
     #[test]
-    fn entende_os_comandos() {
-        assert_eq!(ler(""), Ok(None));
-        assert!(!ler("status").unwrap().unwrap().registrar);
-        let o = ler("registrar --intervalo 5 --por 60 --simular travado")
+    fn understands_the_commands() {
+        assert_eq!(read(""), Ok(None));
+        assert!(!read("status").unwrap().unwrap().record);
+        let o = read("record --interval 5 --for 60 --simulate stuck")
             .unwrap()
             .unwrap();
-        assert_eq!(o.intervalo, Duration::from_secs(5));
-        assert_eq!(o.por, Some(Duration::from_secs(60)));
-        assert_eq!(o.simular, Some(Cenario::Travado));
+        assert_eq!(o.interval, Duration::from_secs(5));
+        assert_eq!(o.run_for, Some(Duration::from_secs(60)));
+        assert_eq!(o.simulate, Some(Scenario::Stuck));
     }
 
     #[test]
-    fn recusa_pedidos_errados() {
+    fn refuses_bad_requests() {
         for t in [
             "gmode",
-            "status --por 5",
-            "registrar --intervalo 0",
-            "registrar --intervalo",
-            "status --simular x",
+            "status --for 5",
+            "record --interval 0",
+            "record --interval",
+            "status --simulate x",
         ] {
-            assert!(ler(t).is_err(), "{t}");
+            assert!(read(t).is_err(), "{t}");
         }
     }
 }

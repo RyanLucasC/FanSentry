@@ -3,6 +3,7 @@ name = "fansentry-tray"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
@@ -25,6 +26,6 @@ windows = { version = "0.101.0", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# Precisa de `unsafe` para falar com a bandeja do Windows. Não acessa o hardware.
+# Needs `unsafe` to talk to the Windows tray. Does not touch the hardware.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

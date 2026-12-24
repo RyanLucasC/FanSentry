@@ -1,26 +1,27 @@
 # FanSentry
 
-Monitor leve de temperatura e ventoinhas para o Dell G15 5515, em Rust. O plano completo está em `PLANO.md`: leia antes de começar.
+Lightweight temperature and fan monitor for the Dell G15 5515, in Rust. The full plan is in `PLAN.md`: read it before starting.
 
-## Como trabalhar
+## How to work
 
-- Responder em português do Brasil, em linguagem simples.
-- Fazer **uma etapa do plano por chat** e parar no fim dela. O limite de uso é curto: evitar pesquisas e leituras desnecessárias.
-- Marcar as caixas do `PLANO.md` conforme as tarefas forem concluídas e verificadas.
+- Talk to the maintainer in Brazilian Portuguese, in plain language. Code, comments, commits and documentation are in English.
+- Every text the user sees exists in English, Brazilian Portuguese and Spanish: `tr`, `trf!` or `Lang.t`.
+- Do **one stage of the plan per chat** and stop at the end of it. The usage limit is short: avoid unnecessary research and reading.
+- Tick the boxes in `PLAN.md` as tasks are finished and verified.
 
-## Segurança do hardware
+## Hardware safety
 
-As ventoinhas deste notebook já travaram e causaram desligamentos por calor. Por isso:
+The fans of this laptop have already gotten stuck and caused shutdowns from heat. So:
 
-- Até a Etapa 3, **somente leitura**. Usar apenas os pares método + operação listados na seção 5 do plano.
-- Nunca chamar `Thermal_Control` nem `GameShiftStatus` com a operação `0x01` sem aprovação explícita do usuário na Etapa 4. A curva de ventoinha (Etapa 5) exige outra aprovação.
-- `Thermal_Control` e `GameShiftStatus` `0x01` também não podem ser chamados por PowerShell ou scripts de teste.
-- Não desativar nem encerrar o AWCC ou serviços da Dell.
-- Não instalar driver próprio nem desligar proteções do Windows.
+- Up to Stage 3, **read-only**. Use only the method + operation pairs listed in section 5 of the plan.
+- Never call `Thermal_Control` or `GameShiftStatus` with operation `0x01` without the user's explicit approval in Stage 4. The fan curve (Stage 5) requires another approval.
+- `Thermal_Control` and `GameShiftStatus` `0x01` must not be called from PowerShell or test scripts either.
+- Do not disable or stop AWCC or Dell services.
+- Do not install a custom driver or turn off Windows protections.
 
-## Código
+## Code
 
-- Não copiar código do nullware, do tcc-g15 (GPL-3.0) nem do alien-tools.
-- Testar primeiro no simulador, depois no notebook.
-- Dependências novas só quando necessárias.
-- As telas seguem `docs/prototipo/index.html` e a seção 12 do plano.
+- Do not copy code from nullware, tcc-g15 (GPL-3.0) or alien-tools.
+- Test in the simulator first, then on the laptop.
+- New dependencies only when needed.
+- Screens follow section 12 of the plan and `docs/brand/IDENTITY.md`.

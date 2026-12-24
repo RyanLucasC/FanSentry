@@ -1,13 +1,13 @@
-//! FanSentry na bandeja: mostra temperatura e rotação, avisa e grava o histórico. Só lê.
+//! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Read-only.
 #![windows_subsystem = "windows"]
 
-mod janela;
-mod texto;
+mod text;
+mod window;
 
-use fansentry_core::monitor::{self, Conectar, Ordem, Retrato};
-use fansentry_core::{Erro, Historico};
-use fansentry_sim::{Cenario, Simulador};
-use fansentry_wmi::{hora_local, proteger_processo, Notebook};
+use fansentry_core::monitor::{self, Connect, Control, Snapshot};
+use fansentry_core::{tr, trf, History, Language, ReadError};
+use fansentry_sim::{Scenario, Simulator};
+use fansentry_wmi::{harden_process, load_language, local_timestamp, save_language, Laptop};
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -28,118 +28,155 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn main() -> ExitCode {
-    proteger_processo();
-    let argumentos: Vec<String> = std::env::args().skip(1).collect();
-    let mut lista: Vec<&str> = argumentos.iter().map(String::as_str).collect();
-    // A bandeja abre a janela com `--janela`, em outro processo.
-    let so_janela = lista.first() == Some(&"--janela");
-    if so_janela {
-        lista.remove(0);
+    harden_process();
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut list: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    // `--lang` holds for this run only; otherwise the tray and the window follow the saved choice.
+    let forced = match list.iter().position(|a| *a == "--lang") {
+        None => None,
+        Some(i) => {
+            let code = list.get(i + 1).copied().unwrap_or_default();
+            let language = Language::from_code(code);
+            list.drain(i..(i + 2).min(list.len()));
+            if language.is_none() {
+                list = vec!["--help"];
+            }
+            language
+        }
+    };
+    forced.unwrap_or_else(load_language).set();
+    // The tray opens the window with `--window`, in another process.
+    let window_only = list.first() == Some(&"--window");
+    if window_only {
+        list.remove(0);
     }
-    let nome = lista.get(1).map(|n| n.to_string());
-    let simular = match lista[..] {
+    let name = list.get(1).map(|n| n.to_string());
+    let simulate = match list[..] {
         [] => None,
-        ["--simular", nome] if Cenario::por_nome(nome).is_some() => Cenario::por_nome(nome),
+        ["--simulate", name] if Scenario::by_name(name).is_some() => Scenario::by_name(name),
         _ => {
-            mensagem("Uso: fansentry-tray [--simular parado|carga|g-mode|travado|mudo|defeito]");
+            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty]"));
             return ExitCode::from(2);
         }
     };
 
-    // A simulação pode rodar junto com o monitor de verdade.
-    let unico = match simular {
-        Some(_) => w!("Local\\FanSentryBandejaSimulada"),
-        None => w!("Local\\FanSentryBandeja"),
+    // The simulation can run alongside the real monitor.
+    let single = match simulate {
+        Some(_) => w!("Local\\FanSentryTraySimulated"),
+        None => w!("Local\\FanSentryTray"),
     };
-    // Conferir antes de pedir administrador, para não pedir à toa.
-    if !so_janela && existe(unico) {
-        mensagem(JA_ABERTO);
+    // Check before asking for administrator rights, so as not to ask for nothing.
+    if !window_only && exists(single) {
+        message(already_open());
         return ExitCode::SUCCESS;
     }
 
-    // Sem administrador não há leitura: pedir a confirmação do Windows e continuar no novo processo.
-    let notebook = match simular {
+    // Without administrator rights there is no reading: ask Windows and continue in the new process.
+    let laptop = match simulate {
         Some(_) => None,
         None => {
-            match Notebook::conectar() {
-                Err(Erro::SemPermissao) => return pedir_administrador(so_janela),
-                Err(Erro::SemInterface) => {
-                    mensagem("Este computador não tem a interface de ventoinhas da Dell que o FanSentry lê.");
+            match Laptop::connect() {
+                Err(ReadError::NoPermission) => return ask_for_admin(window_only),
+                Err(ReadError::NoInterface) => {
+                    message(tr("This computer does not have Dell's fan interface, which FanSentry reads.", "Este computador não tem a interface de ventoinhas da Dell que o FanSentry lê.", "Este equipo no tiene la interfaz de ventiladores de Dell que FanSentry lee."));
                     return ExitCode::FAILURE;
                 }
-                // Outras falhas podem passar: o monitor tenta de novo e avisa.
-                outro => outro.ok(),
+                // Other failures may pass: the monitor tries again and warns.
+                other => other.ok(),
             }
         }
     };
 
-    let conectar: Conectar = match simular {
-        Some(c) => Box::new(move || Ok(Box::new(Simulador::novo(c)))),
+    let connect: Connect = match simulate {
+        Some(c) => Box::new(move || Ok(Box::new(Simulator::new(c)))),
         None => {
-            let mut pronto = notebook;
-            Box::new(move || match pronto.take() {
+            let mut ready = laptop;
+            Box::new(move || match ready.take() {
                 Some(n) => Ok(Box::new(n)),
-                None => Ok(Box::new(Notebook::conectar()?)),
+                None => Ok(Box::new(Laptop::connect()?)),
             })
         }
     };
-    // Números inventados não entram no histórico real.
-    let caminho = simular.is_none().then(Historico::caminho_padrao).flatten();
-    if so_janela {
-        return match fansentry_ui::abrir(conectar, caminho, hora_local, simular.is_some()) {
+    // Made-up numbers do not go into the real history.
+    let path = simulate.is_none().then(History::default_path).flatten();
+    if window_only {
+        let save: fn(Language) = if forced.is_some() {
+            |_| ()
+        } else {
+            save_language
+        };
+        return match fansentry_ui::open(connect, path, local_timestamp, simulate.is_some(), save) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                mensagem(&format!("Não consegui abrir a janela: {e}"));
+                message(&trf!(
+                    "Could not open the window: {e}",
+                    "Não consegui abrir a janela: {e}",
+                    "No se pudo abrir la ventana: {e}"
+                ));
                 ExitCode::FAILURE
             }
         };
     }
 
-    // SAFETY: chamadas simples; o identificador do mutex fica aberto até o processo terminar.
-    let ja_aberto = unsafe {
+    // SAFETY: plain calls; the mutex handle stays open until the process ends.
+    let duplicate = unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let m = CreateMutexW(None, false, unico);
+        let m = CreateMutexW(None, false, single);
         m.is_err() || GetLastError() == ERROR_ALREADY_EXISTS
     };
-    if ja_aberto {
-        mensagem(JA_ABERTO);
+    if duplicate {
+        message(already_open());
         return ExitCode::SUCCESS;
     }
-    let (programa, _trava) = match travar_programa() {
+    let (program, _lock) = match lock_program() {
         Ok(p) => p,
         Err(e) => {
-            mensagem(&format!("Não consegui proteger o arquivo do programa: {e}"));
+            message(&trf!(
+                "Could not protect the program file: {e}",
+                "Não consegui proteger o arquivo do programa: {e}",
+                "No se pudo proteger el archivo del programa: {e}"
+            ));
             return ExitCode::FAILURE;
         }
     };
 
-    let retrato = Arc::new(Mutex::new(Retrato::inicial()));
-    let (ordens, fila) = mpsc::channel::<Ordem>();
-    let compartilhado = Arc::clone(&retrato);
-    let resultado = janela::rodar(programa, nome, retrato, ordens, move |janela| {
+    let snapshot = Arc::new(Mutex::new(Snapshot::initial()));
+    let (controls, queue) = mpsc::channel::<Control>();
+    let shared = Arc::clone(&snapshot);
+    let result = window::run(program, name, forced, snapshot, controls, move |window| {
         thread::spawn(move || {
-            monitor::rodar(conectar, caminho, hora_local, &[], fila, |novo| {
-                *compartilhado.lock().unwrap_or_else(PoisonError::into_inner) = novo;
-                janela::avisar_retrato(janela);
+            monitor::run(connect, path, local_timestamp, &[], queue, |new| {
+                *shared.lock().unwrap_or_else(PoisonError::into_inner) = new;
+                window::notify_snapshot(window);
             })
         });
     });
-    match resultado {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            mensagem(&format!("Não consegui criar o ícone na bandeja: {e}"));
+            message(&trf!(
+                "Could not create the tray icon: {e}",
+                "Não consegui criar o ícone na bandeja: {e}",
+                "No se pudo crear el icono en la bandeja: {e}"
+            ));
             ExitCode::FAILURE
         }
     }
 }
 
-const JA_ABERTO: &str = "O FanSentry já está aberto na bandeja, perto do relógio.";
+fn already_open() -> &'static str {
+    tr(
+        "FanSentry is already open in the tray, near the clock.",
+        "O FanSentry já está aberto na bandeja, perto do relógio.",
+        "FanSentry ya está abierto en la bandeja, cerca del reloj.",
+    )
+}
 
-/// Outro FanSentry tem este nome? "Acesso negado" também é sim: é um aberto como administrador.
-fn existe(nome: PCWSTR) -> bool {
-    // SAFETY: consulta simples; o identificador, se vier, é fechado em seguida.
+/// Does another FanSentry hold this name? "Access denied" also means yes: it runs as administrator.
+fn exists(name: PCWSTR) -> bool {
+    // SAFETY: plain query; the handle, if any, is closed right away.
     unsafe {
-        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, nome) {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) {
             Ok(m) => {
                 let _ = CloseHandle(m);
                 true
@@ -149,47 +186,47 @@ fn existe(nome: PCWSTR) -> bool {
     }
 }
 
-/// Impede que alguém troque o .exe enquanto a bandeja roda: ela abre a janela a partir dele, já
-/// como administrador e sem nova confirmação. O caminho real não passa por atalhos.
-fn travar_programa() -> std::io::Result<(PathBuf, File)> {
-    const SO_LEITURA: u32 = 1; // FILE_SHARE_READ: ninguém escreve, apaga ou renomeia
-    let caminho = fs::canonicalize(std::env::current_exe()?)?;
+/// Prevents anyone from swapping the .exe while the tray runs: the tray opens the window from it,
+/// already as administrator and with no new prompt. The real path goes through no links.
+fn lock_program() -> std::io::Result<(PathBuf, File)> {
+    const READ_ONLY: u32 = 1; // FILE_SHARE_READ: nobody writes, deletes or renames
+    let path = fs::canonicalize(std::env::current_exe()?)?;
     let trava = OpenOptions::new()
         .read(true)
-        .share_mode(SO_LEITURA)
-        .open(&caminho)?;
-    Ok((caminho, trava))
+        .share_mode(READ_ONLY)
+        .open(&path)?;
+    Ok((path, trava))
 }
 
-fn pedir_administrador(so_janela: bool) -> ExitCode {
-    let Ok(programa) = std::env::current_exe() else {
+fn ask_for_admin(window_only: bool) -> ExitCode {
+    let Ok(program) = std::env::current_exe() else {
         return ExitCode::FAILURE;
     };
-    // SAFETY: os textos vivem durante a chamada.
+    // SAFETY: the strings live during the call.
     let r = unsafe {
         ShellExecuteW(
             None,
             w!("runas"),
-            &HSTRING::from(programa.as_path()),
-            &HSTRING::from(if so_janela { "--janela" } else { "" }),
+            &HSTRING::from(program.as_path()),
+            &HSTRING::from(if window_only { "--window" } else { "" }),
             None,
             SW_SHOWNORMAL,
         )
     };
-    // Valores até 32 são erros, inclusive quando a pessoa recusa.
+    // Values up to 32 are errors, including when the person declines.
     if r.0 as usize > 32 {
         return ExitCode::SUCCESS;
     }
-    mensagem("O Windows só libera a leitura das ventoinhas para administrador. Abra de novo e aceite a confirmação.");
+    message(tr("Windows only allows reading the fans as administrator. Open it again and accept the prompt.", "O Windows só libera a leitura das ventoinhas para administrador. Abra de novo e aceite a confirmação.", "Windows solo permite leer los ventiladores al administrador. Ábrelo de nuevo y acepta la confirmación."));
     ExitCode::FAILURE
 }
 
-fn mensagem(texto: &str) {
-    let icone = if texto == JA_ABERTO {
+fn message(text: &str) {
+    let icon = if text == already_open() {
         MB_ICONINFORMATION
     } else {
         MB_ICONERROR
     };
-    // SAFETY: os textos vivem durante a chamada.
-    unsafe { MessageBoxW(None, &HSTRING::from(texto), w!("FanSentry"), icone) };
+    // SAFETY: the strings live during the call.
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("FanSentry"), icon) };
 }

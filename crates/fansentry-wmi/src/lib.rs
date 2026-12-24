@@ -1,13 +1,14 @@
-//! Única parte do FanSentry que fala com o hardware, pela interface da Dell no Windows (WMI).
+//! The only part of FanSentry that talks to the hardware, through Dell's Windows interface (WMI).
 //!
-//! Só aceita [`Consulta`], a lista fechada de leituras do núcleo.
+//! It only accepts [`Query`], the core's closed list of readings.
 
-use fansentry_core::{Consulta, Erro, Fonte};
+use fansentry_core::{Language, Query, ReadError, Source};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::{w, BSTR, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, E_ACCESSDENIED};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
@@ -15,7 +16,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::{
     SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{
+    RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ,
+    RRF_RT_REG_SZ,
+};
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
@@ -29,183 +33,182 @@ use windows::Win32::System::Wmi::{
     WBEM_FLAG_RETURN_IMMEDIATELY,
 };
 
-/// Tempo máximo para conectar ou para cada leitura.
-const ESPERA: Duration = Duration::from_secs(5);
-/// Pausa antes de reconectar. Dobra a cada falha, porque cada tentativa pode deixar uma thread presa.
-const RECONECTAR: Duration = Duration::from_secs(60);
-/// Erros seguidos do Windows que indicam conexão perdida (serviço de WMI reiniciado, por exemplo).
-const CONEXAO_PERDIDA: u32 = 3;
-const CLASSE: &str = "AWCCWmiMethodFunction";
+/// Longest wait to connect or for each reading.
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// Pause before reconnecting. Doubles on each failure, because each attempt may leave a stuck thread.
+const RECONNECT: Duration = Duration::from_secs(60);
+/// Windows errors in a row that mean the connection was lost (WMI service restarted, for example).
+const CONNECTION_LOST: u32 = 3;
+const CLASS_NAME: &str = "AWCCWmiMethodFunction";
 
-struct Pedido {
-    consulta: Consulta,
-    argumento: u8,
-    resposta: Sender<Result<u32, Erro>>,
+struct Request {
+    query: Query,
+    argument: u8,
+    reply: Sender<Result<u32, ReadError>>,
 }
 
-/// Conexão com o notebook. As chamadas rodam em outra thread, para que uma
-/// interface travada não trave o programa.
-pub struct Notebook {
-    pedidos: Sender<Pedido>,
-    /// Até quando não insistir. A thread antiga pode estar presa: não mandar mais nada a ela.
-    pausa_ate: Option<Instant>,
-    /// Vezes seguidas sem resposta.
-    silencios: u32,
-    /// Erros seguidos do Windows.
-    erros: u32,
+/// Connection to the laptop. Calls run on another thread, so that a
+/// stuck interface does not freeze the program.
+pub struct Laptop {
+    requests: Sender<Request>,
+    /// Until when to hold back. The old thread may be stuck: send nothing else to it.
+    paused_until: Option<Instant>,
+    /// Times in a row without a reply.
+    silences: u32,
+    /// Windows errors in a row.
+    errors: u32,
 }
 
-impl Notebook {
-    pub fn conectar() -> Result<Notebook, Erro> {
-        Ok(Notebook::com(iniciar()?))
+impl Laptop {
+    pub fn connect() -> Result<Laptop, ReadError> {
+        Ok(Laptop::with(start()?))
     }
 
-    fn com(pedidos: Sender<Pedido>) -> Notebook {
-        Notebook {
-            pedidos,
-            pausa_ate: None,
-            silencios: 0,
-            erros: 0,
+    fn with(requests: Sender<Request>) -> Laptop {
+        Laptop {
+            requests,
+            paused_until: None,
+            silences: 0,
+            errors: 0,
         }
     }
 
-    fn pausar(&mut self) {
-        self.pausa_ate = Some(Instant::now() + RECONECTAR * 2u32.pow(self.silencios.min(5)));
-        self.silencios += 1;
+    fn pause(&mut self) {
+        self.paused_until = Some(Instant::now() + RECONNECT * 2u32.pow(self.silences.min(5)));
+        self.silences += 1;
     }
 }
 
-fn iniciar() -> Result<Sender<Pedido>, Erro> {
-    let (pedidos, fila) = mpsc::channel::<Pedido>();
-    let (avisar, pronto) = mpsc::channel();
+fn start() -> Result<Sender<Request>, ReadError> {
+    let (requests, queue) = mpsc::channel::<Request>();
+    let (notify, ready) = mpsc::channel();
     thread::Builder::new()
         .name("wmi".into())
-        .spawn(move || trabalhar(fila, avisar))
-        .map_err(|e| Erro::Sistema(e.to_string()))?;
-    esperar(&pronto)?;
-    Ok(pedidos)
+        .spawn(move || work(queue, notify))
+        .map_err(|e| ReadError::System(e.to_string()))?;
+    wait_for(&ready)?;
+    Ok(requests)
 }
 
-impl Fonte for Notebook {
-    fn consultar(&mut self, consulta: Consulta, argumento: u8) -> Result<u32, Erro> {
-        if let Some(ate) = self.pausa_ate {
-            if Instant::now() < ate {
-                return Err(Erro::SemResposta);
+impl Source for Laptop {
+    fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError> {
+        if let Some(until) = self.paused_until {
+            if Instant::now() < until {
+                return Err(ReadError::NoReply);
             }
-            match iniciar() {
-                Ok(p) => self.pedidos = p,
+            match start() {
+                Ok(p) => self.requests = p,
                 Err(e) => {
-                    self.pausar();
+                    self.pause();
                     return Err(e);
                 }
             }
-            self.pausa_ate = None;
-            self.erros = 0;
+            self.paused_until = None;
+            self.errors = 0;
         }
-        let (resposta, chegada) = mpsc::channel();
-        let pedido = Pedido {
-            consulta,
-            argumento,
-            resposta,
+        let (reply, arrival) = mpsc::channel();
+        let request = Request {
+            query,
+            argument,
+            reply,
         };
-        let resultado = match self.pedidos.send(pedido) {
-            Ok(()) => esperar(&chegada),
-            Err(_) => Err(Erro::SemResposta),
+        let result = match self.requests.send(request) {
+            Ok(()) => wait_for(&arrival),
+            Err(_) => Err(ReadError::NoReply),
         };
-        match &resultado {
-            Err(Erro::SemResposta) => self.pausar(),
-            Err(Erro::Sistema(_)) => {
-                self.erros += 1;
-                if self.erros >= CONEXAO_PERDIDA {
-                    self.pausa_ate = Some(Instant::now() + ESPERA);
+        match &result {
+            Err(ReadError::NoReply) => self.pause(),
+            Err(ReadError::System(_)) => {
+                self.errors += 1;
+                if self.errors >= CONNECTION_LOST {
+                    self.paused_until = Some(Instant::now() + TIMEOUT);
                 }
             }
-            _ => (self.silencios, self.erros) = (0, 0),
+            _ => (self.silences, self.errors) = (0, 0),
         }
-        resultado
+        result
     }
 }
 
-fn esperar<T>(canal: &Receiver<Result<T, Erro>>) -> Result<T, Erro> {
-    match canal.recv_timeout(ESPERA) {
-        Ok(resultado) => resultado,
-        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Err(Erro::SemResposta),
+fn wait_for<T>(channel: &Receiver<Result<T, ReadError>>) -> Result<T, ReadError> {
+    match channel.recv_timeout(TIMEOUT) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Err(ReadError::NoReply),
     }
 }
 
-/// Encerra o COM da thread por último, depois de soltar os objetos.
+/// Shuts down the thread's COM last, after the objects are released.
 struct Com;
 impl Drop for Com {
     fn drop(&mut self) {
-        // SAFETY: só existe depois de um CoInitializeEx bem-sucedido nesta mesma thread.
+        // SAFETY: only exists after a successful CoInitializeEx on this same thread.
         unsafe { CoUninitialize() }
     }
 }
 
-fn trabalhar(fila: Receiver<Pedido>, avisar: Sender<Result<(), Erro>>) {
-    // SAFETY: chamada na própria thread, com o CoUninitialize correspondente em `Com`.
+fn work(queue: Receiver<Request>, notify: Sender<Result<(), ReadError>>) {
+    // SAFETY: called on its own thread, with the matching CoUninitialize in `Com`.
     if let Err(e) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
-        let _ = avisar.send(Err(traduzir(e)));
+        let _ = notify.send(Err(translate(e)));
         return;
     }
     let _com = Com;
-    let conexao = match Conexao::abrir() {
+    let connection = match Connection::open() {
         Ok(c) => c,
         Err(e) => {
-            let _ = avisar.send(Err(traduzir(e)));
+            let _ = notify.send(Err(translate(e)));
             return;
         }
     };
-    if avisar.send(Ok(())).is_err() {
+    if notify.send(Ok(())).is_err() {
         return;
     }
-    for p in fila {
-        let r = conexao.chamar(p.consulta, p.argumento).map_err(traduzir);
-        let _ = p.resposta.send(r);
+    for p in queue {
+        let r = connection.call(p.query, p.argument).map_err(translate);
+        let _ = p.reply.send(r);
     }
 }
 
-fn traduzir(e: windows::core::Error) -> Erro {
-    let codigo = e.code().0;
-    if codigo == WBEM_E_ACCESS_DENIED.0 || codigo == E_ACCESSDENIED.0 {
-        Erro::SemPermissao
+fn translate(e: windows::core::Error) -> ReadError {
+    let code = e.code().0;
+    if code == WBEM_E_ACCESS_DENIED.0 || code == E_ACCESSDENIED.0 {
+        ReadError::NoPermission
     } else if [
         WBEM_E_INVALID_CLASS.0,
         WBEM_E_INVALID_NAMESPACE.0,
         WBEM_E_NOT_FOUND.0,
     ]
-    .contains(&codigo)
+    .contains(&code)
     {
-        Erro::SemInterface
+        ReadError::NoInterface
     } else {
-        Erro::Sistema(format!("{} (0x{codigo:08X})", e.message().trim()))
+        ReadError::System(format!("{} (0x{code:08X})", e.message().trim()))
     }
 }
 
-struct Conexao {
-    servico: IWbemServices,
-    classe: IWbemClassObject,
-    instancia: BSTR,
+struct Connection {
+    service: IWbemServices,
+    class: IWbemClassObject,
+    instance: BSTR,
 }
 
-impl Conexao {
-    fn abrir() -> windows::core::Result<Conexao> {
-        // SAFETY: COM já iniciado nesta thread; todos os ponteiros apontam para variáveis locais vivas.
+impl Connection {
+    fn open() -> windows::core::Result<Connection> {
+        // SAFETY: COM already started on this thread; every pointer refers to a live local variable.
         unsafe {
-            let localizador: IWbemLocator =
-                CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
-            let vazio = BSTR::new();
-            let servico = localizador.ConnectServer(
+            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
+            let empty = BSTR::new();
+            let service = locator.ConnectServer(
                 &BSTR::from("ROOT\\WMI"),
-                &vazio,
-                &vazio,
-                &vazio,
+                &empty,
+                &empty,
+                &empty,
                 0,
-                &vazio,
+                &empty,
                 None,
             )?;
             CoSetProxyBlanket(
-                &servico,
+                &service,
                 RPC_C_AUTHN_WINNT,
                 RPC_C_AUTHZ_NONE,
                 None,
@@ -214,115 +217,164 @@ impl Conexao {
                 None,
                 EOAC_NONE,
             )?;
-            let mut classe = None;
-            servico.GetObject(
-                &BSTR::from(CLASSE),
+            let mut class = None;
+            service.GetObject(
+                &BSTR::from(CLASS_NAME),
                 Default::default(),
                 None,
-                Some(&mut classe),
+                Some(&mut class),
                 None,
             )?;
-            let nao_achou =
+            let not_found =
                 || windows::core::Error::from_hresult(windows::core::HRESULT(WBEM_E_NOT_FOUND.0));
-            let classe = classe.ok_or_else(nao_achou)?;
+            let class = class.ok_or_else(not_found)?;
 
-            let lista = servico.CreateInstanceEnum(
-                &BSTR::from(CLASSE),
+            let list = service.CreateInstanceEnum(
+                &BSTR::from(CLASS_NAME),
                 WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                 None,
             )?;
-            let (mut itens, mut quantos) = ([None], 0);
-            lista
-                .Next(ESPERA.as_millis() as i32, &mut itens, &mut quantos)
+            let (mut itens, mut returned) = ([None], 0);
+            list.Next(TIMEOUT.as_millis() as i32, &mut itens, &mut returned)
                 .ok()?;
-            let item = itens[0].take().ok_or_else(nao_achou)?;
-            let mut caminho = VARIANT::default();
-            item.Get(w!("__PATH"), 0, &mut caminho, None, None)?;
-            Ok(Conexao {
-                servico,
-                classe,
-                instancia: BSTR::try_from(&caminho)?,
+            let item = itens[0].take().ok_or_else(not_found)?;
+            let mut path = VARIANT::default();
+            item.Get(w!("__PATH"), 0, &mut path, None, None)?;
+            Ok(Connection {
+                service,
+                class,
+                instance: BSTR::try_from(&path)?,
             })
         }
     }
 
-    fn chamar(&self, consulta: Consulta, argumento: u8) -> windows::core::Result<u32> {
-        let metodo = BSTR::from(consulta.par().0);
-        // SAFETY: COM ativo nesta thread; os objetos e ponteiros locais vivem até o fim do bloco.
+    fn call(&self, query: Query, argument: u8) -> windows::core::Result<u32> {
+        let method = BSTR::from(query.pair().0);
+        // SAFETY: COM active on this thread; objects and local pointers live until the end of the block.
         unsafe {
-            let mut molde = None;
-            self.classe
-                .GetMethod(PCWSTR(metodo.as_ptr()), 0, &mut molde, std::ptr::null_mut())?;
-            let faltou =
+            let mut template = None;
+            self.class.GetMethod(
+                PCWSTR(method.as_ptr()),
+                0,
+                &mut template,
+                std::ptr::null_mut(),
+            )?;
+            let missing =
                 || windows::core::Error::from_hresult(windows::core::HRESULT(WBEM_E_NOT_FOUND.0));
-            let entrada = molde.ok_or_else(faltou)?.SpawnInstance(0)?;
-            let numero = VARIANT::from(consulta.empacotar(argumento) as i32);
-            entrada.Put(w!("arg2"), 0, &numero, 0)?;
-            let mut saida = None;
-            self.servico.ExecMethod(
-                &self.instancia,
-                &metodo,
+            let input = template.ok_or_else(missing)?.SpawnInstance(0)?;
+            let number = VARIANT::from(query.pack(argument) as i32);
+            input.Put(w!("arg2"), 0, &number, 0)?;
+            let mut output = None;
+            self.service.ExecMethod(
+                &self.instance,
+                &method,
                 Default::default(),
                 None,
-                &entrada,
-                Some(&mut saida),
+                &input,
+                Some(&mut output),
                 None,
             )?;
-            let mut resultado = VARIANT::default();
-            saida
-                .ok_or_else(faltou)?
-                .Get(w!("argr"), 0, &mut resultado, None, None)?;
-            // O WMI entrega uint32 como inteiro com sinal: -1 é o 0xFFFFFFFF do firmware.
-            Ok(i32::try_from(&resultado)? as u32)
+            let mut result = VARIANT::default();
+            output
+                .ok_or_else(missing)?
+                .Get(w!("argr"), 0, &mut result, None, None)?;
+            // WMI returns uint32 as a signed integer: -1 is the firmware's 0xFFFFFFFF.
+            Ok(i32::try_from(&result)? as u32)
         }
     }
 }
 
-/// Reforça o processo antes de qualquer outra coisa. Chamar na primeira linha do programa.
+/// Hardens the process before anything else. Call it on the first line of the program.
 ///
-/// Recusas são ignoradas: versões antigas do Windows não conhecem todas as proteções.
-pub fn proteger_processo() {
-    const REMOTO_E_PREFERIR_SYSTEM32: u32 = 0b101;
-    const SIM: u32 = 1;
-    // SAFETY: cada política recebe um número de 32 bits, com o tamanho informado.
+/// Refusals are ignored: older Windows versions do not know every protection.
+pub fn harden_process() {
+    const NO_REMOTE_AND_PREFER_SYSTEM32: u32 = 0b101;
+    const ON: u32 = 1;
+    // SAFETY: each policy receives a 32-bit number, with the stated size.
     unsafe {
-        // Bibliotecas só da System32: ninguém consegue pôr uma falsa ao lado do programa.
+        // Libraries only from System32: nobody can plant a fake one next to the program.
         let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-        for (politica, valor) in [
-            (ProcessImageLoadPolicy, REMOTO_E_PREFERIR_SYSTEM32),
-            // Impede ganchos antigos que carregam código de outros programas aqui dentro.
-            (ProcessExtensionPointDisablePolicy, SIM),
-            // Não segue junções criadas por quem não é administrador (Windows 11).
-            (ProcessRedirectionTrustPolicy, SIM),
+        for (policy, value) in [
+            (ProcessImageLoadPolicy, NO_REMOTE_AND_PREFER_SYSTEM32),
+            // Blocks legacy hooks that load other programs' code in here.
+            (ProcessExtensionPointDisablePolicy, ON),
+            // Does not follow junctions created by non-administrators (Windows 11).
+            (ProcessRedirectionTrustPolicy, ON),
         ] {
-            let _ = SetProcessMitigationPolicy(politica, (&raw const valor).cast(), 4);
+            let _ = SetProcessMitigationPolicy(policy, (&raw const value).cast(), 4);
         }
     }
 }
 
-/// Modelo informado pela BIOS, por exemplo "Dell G15 5515".
-pub fn modelo() -> Option<String> {
-    let mut texto = [0u16; 128];
-    let mut bytes = size_of_val(&texto) as u32;
-    // SAFETY: `bytes` informa o tamanho real de `texto`, e a função não escreve além dele.
+/// Model reported by the BIOS, for example "Dell G15 5515".
+pub fn model() -> Option<String> {
+    let name = read_text(
+        HKEY_LOCAL_MACHINE,
+        w!("HARDWARE\\DESCRIPTION\\System\\BIOS"),
+        w!("SystemProductName"),
+    )?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn read_text(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut text = [0u16; 128];
+    let mut bytes = size_of_val(&text) as u32;
+    // SAFETY: `bytes` states the real size of `text`, and the function never writes past it.
     let r = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!("HARDWARE\\DESCRIPTION\\System\\BIOS"),
-            w!("SystemProductName"),
+            root,
+            key,
+            name,
             RRF_RT_REG_SZ,
             None,
-            Some(texto.as_mut_ptr().cast()),
+            Some(text.as_mut_ptr().cast()),
             Some(&mut bytes),
         )
     };
-    let nome = String::from_utf16_lossy(texto.split(|c| *c == 0).next()?);
-    (r == ERROR_SUCCESS && !nome.trim().is_empty()).then(|| nome.trim().to_string())
+    let value = String::from_utf16_lossy(text.split(|c| *c == 0).next()?);
+    (r == ERROR_SUCCESS).then_some(value)
 }
 
-/// Data e hora local, no formato `2026-12-24 07:30:00`.
-pub fn hora_local() -> String {
-    // SAFETY: a função apenas devolve uma estrutura preenchida.
+const SETTINGS: PCWSTR = w!("Software\\FanSentry");
+const LANGUAGE: PCWSTR = w!("Language");
+
+/// Language chosen in the window or, if none was, the one Windows uses.
+pub fn load_language() -> Language {
+    // Primary part of the Windows language code.
+    const PORTUGUESE: u16 = 0x16;
+    const SPANISH: u16 = 0x0A;
+    read_text(HKEY_CURRENT_USER, SETTINGS, LANGUAGE)
+        .and_then(|code| Language::from_code(&code))
+        .unwrap_or_else(|| {
+            // SAFETY: plain system query.
+            match unsafe { GetUserDefaultUILanguage() } & 0x3FF {
+                PORTUGUESE => Language::Portuguese,
+                SPANISH => Language::Spanish,
+                _ => Language::English,
+            }
+        })
+}
+
+/// Remembers the choice for this user. Without it, the language only lasts until closing.
+pub fn save_language(language: Language) {
+    let text: Vec<u16> = language.code().encode_utf16().chain([0]).collect();
+    // SAFETY: the pointer and the size in bytes refer to `text`, alive during the call.
+    let _ = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            SETTINGS,
+            LANGUAGE,
+            REG_SZ.0,
+            Some(text.as_ptr().cast()),
+            (text.len() * 2) as u32,
+        )
+    };
+}
+
+/// Local date and time, as `2026-12-24 07:30:00`.
+pub fn local_timestamp() -> String {
+    // SAFETY: the function only returns a filled structure.
     let t = unsafe { GetLocalTime() };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
@@ -335,40 +387,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hora_tem_o_formato_do_historico() {
-        assert_eq!(hora_local().len(), 19);
+    fn timestamp_matches_the_history_format() {
+        assert_eq!(local_timestamp().len(), 19);
     }
 
     #[test]
-    fn interface_que_nao_responde_vira_erro_e_nao_insiste() {
-        // Thread que recebe o pedido e nunca responde, como um WMI travado e já encerrado.
-        let (pedidos, fila) = mpsc::channel::<Pedido>();
-        thread::spawn(move || drop(fila.recv()));
-        let mut n = Notebook::com(pedidos);
-        assert_eq!(
-            n.consultar(Consulta::Temperatura, 1),
-            Err(Erro::SemResposta)
-        );
-        let ate = n.pausa_ate.expect("deveria marcar uma pausa");
-        assert_eq!(
-            n.consultar(Consulta::Temperatura, 1),
-            Err(Erro::SemResposta)
-        );
-        assert_eq!(n.pausa_ate, Some(ate), "não deveria tentar de novo já");
+    fn unresponsive_interface_becomes_an_error_and_backs_off() {
+        // A thread that takes the request and never replies, like a stuck WMI that then went away.
+        let (requests, queue) = mpsc::channel::<Request>();
+        thread::spawn(move || drop(queue.recv()));
+        let mut n = Laptop::with(requests);
+        assert_eq!(n.query(Query::Temperature, 1), Err(ReadError::NoReply));
+        let until = n.paused_until.expect("should schedule a pause");
+        assert_eq!(n.query(Query::Temperature, 1), Err(ReadError::NoReply));
+        assert_eq!(n.paused_until, Some(until), "should not try again yet");
     }
 
     #[test]
-    fn conexao_perdida_pede_reconexao() {
-        let (pedidos, fila) = mpsc::channel::<Pedido>();
+    fn lost_connection_triggers_a_reconnect() {
+        let (requests, queue) = mpsc::channel::<Request>();
         thread::spawn(move || {
-            for p in fila {
-                let _ = p.resposta.send(Err(Erro::Sistema("RPC".into())));
+            for p in queue {
+                let _ = p.reply.send(Err(ReadError::System("RPC".into())));
             }
         });
-        let mut n = Notebook::com(pedidos);
-        for vez in 1..=CONEXAO_PERDIDA {
-            assert!(n.consultar(Consulta::Temperatura, 1).is_err());
-            assert_eq!(n.pausa_ate.is_some(), vez == CONEXAO_PERDIDA);
+        let mut n = Laptop::with(requests);
+        for attempt in 1..=CONNECTION_LOST {
+            assert!(n.query(Query::Temperature, 1).is_err());
+            assert_eq!(n.paused_until.is_some(), attempt == CONNECTION_LOST);
         }
     }
 }
