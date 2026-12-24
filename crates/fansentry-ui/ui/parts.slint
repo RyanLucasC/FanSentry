@@ -57,7 +57,8 @@ export component Button inherits Rectangle {
     height: icon != "" ? 36px : 34px;
     accessible-role: button;
     accessible-label: text;
-    accessible-action-default => { root.activated(); }
+    accessible-enabled: reachable;
+    accessible-action-default => { if (root.reachable) { root.activated(); } }
     Rectangle {
         width: parent.width - root.press * 6px;
         height: parent.height - root.press * 4px;
@@ -127,7 +128,8 @@ export component Choice inherits Rectangle {
         accessible-label: name;
         accessible-checkable: true;
         accessible-checked: i == root.current;
-        accessible-action-default => { root.chosen(i); }
+        accessible-enabled: root.reachable;
+        accessible-action-default => { if (root.reachable) { root.chosen(i); } }
         Label {
             text: name;
             font-size: root.size;
@@ -164,7 +166,8 @@ export component Toggle inherits Rectangle {
     accessible-label: label;
     accessible-checkable: true;
     accessible-checked: on;
-    accessible-action-default => { root.toggled(); }
+    accessible-enabled: reachable;
+    accessible-action-default => { if (root.reachable) { root.toggled(); } }
     Rectangle {
         // It stretches a little while pressed, before crossing over.
         width: touch.pressed ? 26px : 22px;

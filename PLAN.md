@@ -2,7 +2,7 @@
 
 Lightweight open source temperature and fan monitor for Dell G and Alienware laptops, tested on the Dell G15 5515. Later, thermal profile switching with stuck fan protection.
 
-**Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Protections are in `docs/SECURITY.md`.
+**Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Stage 4 works in the simulator, and switching to G-Mode and back was tested once on the real laptop. AWCC was uninstalled from the maintainer's laptop on this date. Protections are in `docs/SECURITY.md`.
 
 Name search on 2026-12-24: no program called FanSentry on the web or on GitHub. The Brazilian trademark office (INPI) was not checked yet (there is a software company called Sentry).
 
@@ -42,7 +42,7 @@ Restarting did not free the fans. Shutting down, unplugging the charger and hold
 | WMI | `windows` crate (Microsoft) | Direct access, without PowerShell |
 | Window | Slint 1.x | Native screens, no embedded browser, software rendering. Royalty-free license (requires crediting Slint in "About"); our code stays MIT |
 | Tray | `windows` crate, directly | No other dependency needed |
-| Settings | Windows registry, current user | Two values: language and temperature unit |
+| Settings | Windows registry, current user | Language, unit, appearance, alerts, lights, saved themes and game rules |
 | History | Size-limited CSV | Opens in Excel, no database |
 | Tests | `cargo test` + simulated hardware | Tests failures without touching the laptop |
 | CI | GitHub Actions on Windows | Tests every change and builds the download |
@@ -54,6 +54,8 @@ fansentry/
   crates/
     fansentry-core/   plain rules: readings, validation, stuck fan detector, language
     fansentry-wmi/    the only part that talks to the hardware
+    fansentry-lights/ keyboard light, the only part that talks to its controller
+    fansentry-games/  game rules and the Windows power mode
     fansentry-sim/    simulated laptop for tests
     fansentry-cli/    terminal command
     fansentry-tray/   tray icon
@@ -65,15 +67,23 @@ The core depends on a reading interface (`trait`), not on WMI. So the same tests
 
 ## 5. Safety rules
 
-1. **Read-only up to Stage 3.** The code has a closed list of allowed method + operation pairs:
+1. **Closed lists.** Up to Stage 3 the program only reads. The allowed readings are these method + operation pairs:
    - `Thermal_Information`: `0x02`, `0x03`, `0x04`, `0x05`, `0x09`, `0x0B`, `0x0C`
    - `GameShiftStatus`: only `0x02`. **Operation `0x01` of the same method toggles G-Mode**, so allowing by method name is not enough.
-   - `Thermal_Control`: does not exist in the code.
+
+   From Stage 4 on, and only after the maintainer's approval, there are two commands, in a list of their own:
+   - `Thermal_Control` `0x01`: only with the Balanced code the firmware lists, or `0xAB` (G-Mode).
+   - `GameShiftStatus` `0x01`: at most once in each direction (going, and back to Balanced if that fails), always right after reading the state.
+
+   Writing a fan speed (`Thermal_Control` `0x02`) and selecting Custom (`0x00`) do not exist in the code.
 2. **Validate every reading.** `0xFFFFFFFF` is an error. Impossible values show as "no reading", never as a number.
 3. **Profiles come from the firmware.** Never assume `0xA0` exists.
 4. **Errors are shown to the user.** No failure is silently ignored.
 5. **Time limit** on WMI calls, outside the UI thread.
 6. **Unknown model:** always read-only.
+7. **Only the tray sends commands.** The window asks it through a Windows message, never through the registry.
+8. **Every switch is read back.** If going to G-Mode stops halfway, it goes back to Balanced once. If the interface does not reply, nothing else is sent.
+9. **No command** while an AWCC process runs, while the laptop sleeps, or in the first 10 s after it wakes up.
 
 ### Other models
 
@@ -89,7 +99,7 @@ Initial values, to be calibrated with the real history:
 
 On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement. With two CPU fans, the smaller maximum counts. In Quiet, Cool, Low power and Custom the limit is 1,000 RPM, because those profiles slow the fan on purpose.
 
-For now it **only warns and records**. It fixes nothing.
+By default it **only warns and records**. Stage 4 adds an option, off by default, that turns G-Mode on once when a fan gets stuck. Whether that frees the fan was not tested on this laptop.
 
 ## 7. Stages
 
@@ -125,17 +135,34 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Summary of the last 24 hours, and chart of 10 minutes, 1 hour or 24 hours
 - [x] High temperature warning with no notification and no sound: the number turns gold in the tray icon and in the window. Off by default
 - [x] Automatic, light or dark colors, and optional temperature in the tray icon
-- [x] Full screen, with the button in the corner or F11, in the simulator
+- [x] Full screen, with the maximize button of the title bar, the button in the corner or F11, in the simulator
 - [x] Compact window, always on top. A stuck fan brings the full window back
 - [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
 
 ### Stage 4: modes, only after the maintainer's approval
-- [ ] Balanced and G-Mode, checking the result after each switch
-- [ ] No command while AWCC is open
-- [ ] Watchdog in a separate process, which turns G-Mode on if a fan gets stuck or the main program dies
-- [ ] Go back to a factory profile before closing AWCC
-- [ ] Test on the simulator, then on the laptop, with the maintainer present
+
+Everything below except the last item is written and passes in the simulator (`crates/fansentry-sim/tests/modes.rs` and `monitor.rs`). The maintainer approved the two commands on 2026-12-24 and made the first switch on the laptop, both ways:
+
+| Moment | Result |
+|---|---|
+| Balanced, before | 3,100 / 2,800 RPM, CPU at 78 °C |
+| G-Mode | Confirmed by the next reading; 4,000 RPM after 10 s and 5,000 after 16 s; GPU fan at 4,700 after 26 s |
+| Back to Balanced | Confirmed by the next reading; 3,100 / 2,900 RPM after 24 s |
+
+For about 6 s after each switch the firmware reports 0 RPM for both fans. The next numbers (4,900 RPM on the way back) suggest that they did not stop.
+
+- [x] Balanced and G-Mode, checking the result after each switch. G-Mode also checks that the CPU fan reaches 4,000 RPM within 20 s
+- [ ] A failure shows in the window, in the tray menu and in a notification
+- [ ] No command while AWCC is open. It still matters to other users, although this laptop no longer has AWCC
+- [ ] Option to turn G-Mode on once if a fan gets stuck, off by default
+- [ ] Watchdog in a separate process, which opens the tray again if it crashes, at most 3 times per hour
+- [ ] Leave the Custom profile that AWCC may have left on, by choosing Balanced
+- [x] Test on the laptop, with the maintainer present
+- [x] Do not show those 0 RPM as if the fans had stopped: for at most 10 s the speed reads "adjusting" (simulator)
+- [x] Measure the background memory again with the watchdog (3.5 + 2.1 MB for 1 minute on the installed copy) and correct the comparison in the READMEs
+
+**Change to the watchdog:** the first plan had it turn G-Mode on if the main program died. In Stage 4 the firmware drives the fans in both modes, so a crash leaves cooling as it was. The watchdog only reopens the tray, and the tray acts on a stuck fan if the option is on. This way a single process sends commands. Stage 5 must review this, because a custom curve depends on the program being alive.
 
 **Known limit:** if Dell's own interface stops replying, the watchdog cannot act either. In that case it warns to shut down.
 
@@ -143,6 +170,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [ ] A new approval, after Stage 4 has run well for at least two weeks
 - [ ] A minimum speed the curve never goes below, calibrated on the laptop
 - [ ] Back to Balanced on exit, suspend, screen lock or error
+- [ ] Review the watchdog: if the program dies with a curve on, reopening it is not enough
 
 ### Stage 6: lights, games and extras
 - [x] Keyboard lights (`187C:0550`) by zone, off by default: color wheel, RGB, brightness and effects, in the simulator

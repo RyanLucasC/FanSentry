@@ -95,6 +95,18 @@ fn program_of(process: u32) -> Option<String> {
     String::from_utf16(path.get(..length as usize)?).ok()
 }
 
+/// Is any part of Alienware Command Center running? If Windows does not say, assumes it is.
+pub fn command_center_running() -> bool {
+    let list = processes();
+    list.is_empty() || list.iter().any(|(_, name)| is_command_center(name))
+}
+
+/// `AWCC.exe`, `AWCCService.exe` and the others: all of them start the same way.
+fn is_command_center(file: &str) -> bool {
+    file.get(..4)
+        .is_some_and(|s| s.eq_ignore_ascii_case("awcc"))
+}
+
 /// Number and file name of every process.
 fn processes() -> Vec<(u32, String)> {
     let mut list = vec![];

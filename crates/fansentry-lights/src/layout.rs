@@ -18,6 +18,8 @@ use windows::Win32::Security::{
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, READ_CONTROL,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The model that Dell's description was read from.
 const DESCRIBED_MODEL: &str = "G15 5515";
@@ -42,10 +44,10 @@ fn choose(found: &[Option<[u8; ZONES]>], model: Option<&str>) -> Option<[u8; ZON
 
 /// What Alienware Command Center, if installed, says about the keyboard of this laptop.
 fn described() -> Vec<Option<[u8; ZONES]>> {
-    let Some(data) = std::env::var_os("ProgramData") else {
+    let Some(data) = program_data() else {
         return Vec::new();
     };
-    let folder = PathBuf::from(data).join(r"Alienware\Alienware Command Center\FXMetadata");
+    let folder = data.join(r"Alienware\Alienware Command Center\FXMetadata");
     let Ok(files) = fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -60,6 +62,17 @@ fn described() -> Vec<Option<[u8; ZONES]>> {
             Some(zones_in(&json))
         })
         .collect()
+}
+
+/// Asked from Windows: any program of the same user can change the environment variable.
+fn program_data() -> Option<PathBuf> {
+    // SAFETY: Windows allocates the text, which is copied and then freed once.
+    unsafe {
+        let text = SHGetKnownFolderPath(&FOLDERID_ProgramData, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(text.0 as *const _));
+        path
+    }
 }
 
 /// Any user can add files to that folder, and the tray runs as administrator. Only takes a real

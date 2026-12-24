@@ -21,12 +21,6 @@ pub struct History {
 }
 
 impl History {
-    /// `%LOCALAPPDATA%\\FanSentry\\history.csv`
-    pub fn default_path() -> Option<PathBuf> {
-        let base = std::env::var_os("LOCALAPPDATA")?;
-        Some(PathBuf::from(base).join("FanSentry").join("history.csv"))
-    }
-
     pub fn open(path: &Path) -> io::Result<History> {
         History::with_limit(path, MAX_SIZE)
     }
@@ -52,8 +46,12 @@ impl History {
     pub fn record(&mut self, timestamp: &str, reading: &Reading, state: State) -> io::Result<()> {
         let line = line(timestamp, reading, state);
         if self.size + line.len() as u64 > self.max {
-            fs::rename(&self.path, self.path.with_extension("previous.csv"))?;
-            (self.file, self.size) = start(&self.path, self._folder.as_ref())?;
+            match fs::rename(&self.path, self.path.with_extension("previous.csv")) {
+                Ok(()) => (self.file, self.size) = start(&self.path, self._folder.as_ref())?,
+                // Open in another program, such as a spreadsheet: goes on in the same file.
+                Err(e) if self.size > self.max * 2 => return Err(e),
+                Err(_) => {}
+            }
         }
         self.file.write_all(line.as_bytes())?;
         self.size += line.len() as u64;

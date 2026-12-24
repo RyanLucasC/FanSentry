@@ -1,3 +1,4 @@
+use fansentry_core::mode::{Mode, ModeStatus, SwitchError};
 use fansentry_core::monitor::Snapshot;
 use fansentry_core::{temperature, tr, trf, Reading, State};
 
@@ -7,14 +8,24 @@ fn value(v: Option<impl ToString>, unit: &str) -> String {
     })
 }
 
+/// Speed now. Right after a change of mode it is on its way, and not missing.
+fn speed(rpm: Option<u16>, r: &Snapshot) -> String {
+    if rpm.is_none() && r.settling {
+        tr("adjusting", "ajustando", "ajustando").into()
+    } else {
+        value(rpm, " RPM")
+    }
+}
+
 /// Temperature and speed of the graphics card, without what this model does not have.
-fn graphics(l: &Reading) -> Option<String> {
+fn graphics(r: &Snapshot) -> Option<String> {
+    let l: &Reading = &r.reading;
     let mut parts = Vec::new();
     if !l.no_gpu_sensor {
         parts.push(value(l.gpu_c.map(temperature), ""));
     }
     if !l.no_gpu_fan {
-        parts.push(value(l.gpu_rpm, " RPM"));
+        parts.push(speed(l.gpu_rpm, r));
     }
     (!parts.is_empty()).then(|| parts.join(", "))
 }
@@ -27,9 +38,9 @@ pub fn menu_lines(r: &Snapshot) -> Vec<String> {
         "Processador: {}, {}",
         "Procesador: {}, {}",
         value(l.cpu_c.map(temperature), ""),
-        value(l.cpu_rpm, " RPM")
+        speed(l.cpu_rpm, r)
     )];
-    menu_lines.extend(graphics(l).map(|text| {
+    menu_lines.extend(graphics(r).map(|text| {
         trf!(
             "Graphics card: {text}",
             "Placa de vídeo: {text}",
@@ -53,7 +64,54 @@ pub fn menu_lines(r: &Snapshot) -> Vec<String> {
         );
     }
     menu_lines.extend(r.problem.clone());
+    menu_lines.extend(r.modes.problem.map(|e| e.to_string()));
     menu_lines
+}
+
+/// Text of the menu item that chooses a mode.
+pub fn mode_item(mode: Mode, status: &ModeStatus) -> String {
+    if status.switching == Some(mode) {
+        trf!(
+            "{} (changing...)",
+            "{} (trocando...)",
+            "{} (cambiando...)",
+            mode.name()
+        )
+    } else {
+        mode.name().into()
+    }
+}
+
+/// Title and text about a change of mode, only when `before` did not have it yet.
+/// With the window in front, a failure the person asked for already shows there.
+pub fn mode_notice(
+    before: &ModeStatus,
+    now: &ModeStatus,
+    in_front: bool,
+) -> Option<(&'static str, String)> {
+    if now.rescued && !before.rescued {
+        return Some((
+            tr("G-Mode turned on", "G-Mode ligado", "G-Mode activado"),
+            tr(
+                "The CPU fan was slow with the CPU hot. If the speed does not go up, save your work and shut down.",
+                "A ventoinha estava lenta com o processador quente. Se a rotação não subir, salve seu trabalho e desligue.",
+                "El ventilador iba lento con el procesador caliente. Si no acelera, guarda tu trabajo y apaga el equipo.",
+            )
+            .into(),
+        ));
+    }
+    let problem = now.problem.filter(|e| before.problem != Some(*e))?;
+    // A fan that does not speed up matters too much to depend on the page that is open.
+    (!in_front || problem == SwitchError::FanDidNotFollow).then(|| {
+        (
+            tr(
+                "Fan mode",
+                "Modo das ventoinhas",
+                "Modo de los ventiladores",
+            ),
+            problem.to_string(),
+        )
+    })
 }
 
 /// Text shown on hover. Windows accepts up to 127 characters.
@@ -83,8 +141,8 @@ pub fn tooltip(r: &Snapshot) -> String {
         &format!(
             "{alert}CPU {}, {}{}",
             value(l.cpu_c.map(temperature), ""),
-            value(l.cpu_rpm, " RPM"),
-            graphics(l).map_or(String::new(), |text| format!("\nGPU {text}"))
+            speed(l.cpu_rpm, r),
+            graphics(r).map_or(String::new(), |text| format!("\nGPU {text}"))
         ),
         127,
     )
@@ -139,7 +197,31 @@ mod tests {
             },
             state,
             problem: None,
+            modes: ModeStatus::default(),
+            settling: false,
         }
+    }
+
+    #[test]
+    fn a_failed_change_of_mode_is_said_once() {
+        let idle = ModeStatus::default();
+        let failed = ModeStatus {
+            problem: Some(SwitchError::NotConfirmed),
+            ..idle
+        };
+        let rescued = ModeStatus {
+            rescued: true,
+            ..idle
+        };
+        assert!(mode_notice(&idle, &idle, false).is_none());
+        assert!(mode_notice(&idle, &failed, false).is_some());
+        assert!(mode_notice(&failed, &failed, false).is_none());
+        assert!(mode_notice(&idle, &failed, true).is_none());
+        assert!(mode_notice(&idle, &rescued, true).is_some());
+        let mut r = snapshot(State::Normal);
+        let lines = menu_lines(&r).len();
+        r.modes = failed;
+        assert_eq!(menu_lines(&r).len(), lines + 1);
     }
 
     /// One test only, because the language belongs to the whole process.

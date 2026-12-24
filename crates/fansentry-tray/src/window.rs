@@ -1,23 +1,30 @@
 //! Talks to the Windows tray through a window that is never shown.
 
-use crate::{extras::Extras, number::number_icon, text};
+use crate::extras::{Extras, Signal};
+use crate::{number::number_icon, text};
+use fansentry_core::mode::{Mode, ModeStatus};
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
-use fansentry_core::{tr, trf, HeatWarning, History, Language, State, Unit};
+use fansentry_core::{tr, trf, HeatWarning, Language, State, Unit};
 use fansentry_ui::{icon::load_icon, uses_light_theme};
-use fansentry_wmi::{load_heat_limit, load_language, load_tray_number, load_unit};
+use fansentry_wmi::{history_path, load_heat_limit, load_language, load_tray_number, load_unit};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::core::{w, Owned, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+use windows::Win32::System::Threading::{
+    OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING,
     NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -32,9 +39,23 @@ const TIMER_CLOSE: usize = 3;
 const MSG_ICON: u32 = WM_APP + 1;
 pub const MSG_SNAPSHOT: u32 = WM_APP + 2;
 const MSG_COMPACT: u32 = WM_APP + 3;
+/// The window asks for a mode (its position in `Mode::ALL`) or for the state of the modes.
+/// Windows does not deliver these from a program that is not administrator, as this one is.
+const MSG_MODE: u32 = WM_APP + 4;
+const MSG_MODE_STATUS: u32 = WM_APP + 5;
+const CLASS: PCWSTR = w!("FanSentryTray");
+/// A simulation must never be mistaken for the tray that commands the laptop.
+const CLASS_SIMULATED: PCWSTR = w!("FanSentryTraySimulated");
 const CMD_OPEN: usize = 1;
 const CMD_EXIT: usize = 2;
+/// Followed by one for each mode.
+const CMD_MODE: usize = 10;
 const UNLOCKED: usize = 8; // WTS_SESSION_UNLOCK
+/// While Windows shuts down, how long a change of mode may still take.
+const LAST_CHANGE: Duration = Duration::from_secs(4);
+
+/// In the window's process, the process of the tray that opened it.
+static TRAY: AtomicU32 = AtomicU32::new(0);
 
 const ICON_NORMAL: &[u8] = include_bytes!("../../../docs/brand/tray-normal.ico");
 const ICON_LIGHT: &[u8] = include_bytes!("../../../docs/brand/tray-normal-light.ico");
@@ -66,6 +87,7 @@ struct Tray {
     notified_at: Cell<Instant>,
     snapshot: Arc<Mutex<Snapshot>>,
     controls: Sender<Control>,
+    extras: Sender<Signal>,
     /// Message Explorer sends when it restarts and loses the icons.
     explorer_restarted: u32,
     icon: Cell<HICON>,
@@ -74,6 +96,8 @@ struct Tray {
     began: Instant,
     tooltip: RefCell<String>,
     notified: Cell<State>,
+    /// Last state of the modes already told to the person.
+    told: Cell<ModeStatus>,
 }
 
 /// Creates the tray icon and serves Windows until the user exits. `on_ready` receives the window.
@@ -89,7 +113,11 @@ pub fn run(
     // when the window is already destroyed and no longer calls `handle`.
     unsafe {
         let module = GetModuleHandleW(None)?;
-        let class = w!("FanSentryTray");
+        let class = if simulated.is_some() {
+            CLASS_SIMULATED
+        } else {
+            CLASS
+        };
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(handle),
             hInstance: module.into(),
@@ -110,6 +138,10 @@ pub fn run(
             Some(module.into()),
             None,
         )?;
+        let id = window.0 as isize;
+        let extras = Extras::start(Arc::clone(&snapshot), simulated.is_some(), move |open| {
+            post(id, MSG_COMPACT, open.into())
+        });
         let tray = Box::new(Tray {
             window,
             simulated: simulated.is_some(),
@@ -119,8 +151,9 @@ pub fn run(
             program,
             watchdog: RefCell::default(),
             notified_at: Cell::new(Instant::now()),
-            arguments: ["--window".to_string()]
+            arguments: ["--window", "--tray", &std::process::id().to_string()]
                 .into_iter()
+                .map(String::from)
                 .chain(simulated.into_iter().flat_map(|c| ["--simulate".into(), c]))
                 .chain(
                     language
@@ -130,6 +163,7 @@ pub fn run(
                 .collect(),
             snapshot,
             controls,
+            extras: extras.signals(),
             explorer_restarted: RegisterWindowMessageW(w!("TaskbarCreated")),
             icon: Cell::default(),
             look: Cell::default(),
@@ -137,6 +171,7 @@ pub fn run(
             began: Instant::now(),
             tooltip: RefCell::default(),
             notified: Cell::new(State::Normal),
+            told: Cell::default(),
         });
         SetWindowLongPtrW(window, GWLP_USERDATA, &*tray as *const Tray as isize);
         // When elevated, Windows blocks this Explorer message unless it is allowed.
@@ -144,10 +179,6 @@ pub fn run(
         // Without this, only the repeated alert on unlock is lost.
         let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         tray.update(true);
-        let id = window.0 as isize;
-        let extras = Extras::start(Arc::clone(&tray.snapshot), tray.simulated, move |open| {
-            post(id, MSG_COMPACT, open.into())
-        });
         on_ready(id);
         SetTimer(Some(window), TIMER_WATCHDOG, 10_000, None);
 
@@ -165,6 +196,78 @@ pub fn run(
 /// Tells the window, from any thread, that there is a new snapshot.
 pub fn notify_snapshot(window: isize) {
     post(window, MSG_SNAPSHOT, 0);
+}
+
+/// Is a change of mode under way?
+pub fn is_switching(snapshot: &Mutex<Snapshot>) -> bool {
+    let snapshot = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+    snapshot.modes.switching.is_some()
+}
+
+/// In the window's process: talks to this tray only, and ends with it. After a crash, the tray
+/// that opens again would not know about this window.
+pub fn follow_tray(process: u32) {
+    TRAY.store(process, Ordering::Relaxed);
+    thread::spawn(move || {
+        // SAFETY: the handle is closed at the end of the block.
+        unsafe {
+            let Ok(tray) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else {
+                return;
+            };
+            let tray = Owned::new(tray);
+            WaitForSingleObject(*tray, INFINITE);
+        }
+        // Each choice was already saved.
+        std::process::exit(0);
+    });
+}
+
+/// The window of the tray that opened this one. Any program can create one that looks like it.
+fn find_tray() -> Option<HWND> {
+    let process = TRAY.load(Ordering::Relaxed);
+    let mut last = None;
+    loop {
+        let mut owner = 0;
+        // SAFETY: plain queries; a window that is gone ends the search.
+        unsafe {
+            let window = FindWindowExW(None, last, CLASS, None).ok()?;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner == process && process != 0 {
+                return Some(window);
+            }
+            last = Some(window);
+        }
+    }
+}
+
+/// Asks the tray, from the window's process. `None` if it does not answer in time.
+fn ask(tray: HWND, msg: u32, w: usize) -> Option<u32> {
+    const LIMIT_MS: u32 = 200;
+    let mut answer = 0usize;
+    // SAFETY: message with a time limit; `answer` is alive during the call.
+    let delivered = unsafe {
+        SendMessageTimeoutW(
+            tray,
+            msg,
+            WPARAM(w),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            LIMIT_MS,
+            Some(&mut answer),
+        )
+    };
+    (delivered.0 != 0).then_some(answer as u32)
+}
+
+/// Only the tray commands the laptop. Returns whether it took the request. A busy tray still
+/// receives it after the time limit, so no answer is not a refusal.
+pub fn request_mode(mode: Mode) -> bool {
+    let position = Mode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+    find_tray().is_some_and(|tray| ask(tray, MSG_MODE, position) != Some(0))
+}
+
+pub fn mode_status() -> Option<ModeStatus> {
+    ask(find_tray()?, MSG_MODE_STATUS, 0).map(ModeStatus::from_code)
 }
 
 fn post(window: isize, msg: u32, w: usize) {
@@ -192,6 +295,11 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 b.game_window(false);
             }
             WM_TIMER => b.check_monitor(),
+            MSG_MODE => {
+                let taken = Mode::ALL.get(w.0).is_some_and(|mode| b.choose_mode(*mode));
+                return LRESULT(taken.into());
+            }
+            MSG_MODE_STATUS => return LRESULT(b.snapshot().modes.to_code() as isize),
             MSG_COMPACT => {
                 // SAFETY: timer of this same window; a missing one only returns an error.
                 let _ = unsafe { KillTimer(Some(window), TIMER_CLOSE) };
@@ -200,6 +308,10 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             // Windows is closing and will not wait for the usual way out.
             WM_ENDSESSION if w.0 != 0 && !b.simulated => {
                 fansentry_games::leave_power();
+                let began = Instant::now();
+                while is_switching(&b.snapshot) && began.elapsed() < LAST_CHANGE {
+                    thread::sleep(Duration::from_millis(20));
+                }
             }
             MSG_ICON if l.0 as u32 == WM_RBUTTONUP => b.menu(),
             MSG_ICON if l.0 as u32 == WM_LBUTTONUP => b.open(),
@@ -209,6 +321,9 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                     PBT_APMRESUMEAUTOMATIC => Some(Control::Resume),
                     _ => None,
                 };
+                if matches!(control, Some(Control::Resume)) {
+                    let _ = b.extras.send(Signal::Woke);
+                }
                 if let Some(o) = control {
                     let _ = b.controls.send(o);
                 }
@@ -247,6 +362,14 @@ impl Tray {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Hands the choice to the monitor, which is the only one that talks to the laptop.
+    fn choose_mode(&self, mode: Mode) -> bool {
+        let modes = self.snapshot().modes;
+        modes.available
+            && modes.switching.is_none()
+            && self.controls.send(Control::Switch(mode)).is_ok()
     }
 
     fn tag(&self, text: String) -> String {
@@ -323,6 +446,14 @@ impl Tray {
             self.send(create && !swap, &d);
         }
 
+        let before = self.told.replace(r.modes);
+        if before != r.modes {
+            let in_front = self.window_in_front();
+            if let Some((title, message)) = text::mode_notice(&before, &r.modes, in_front) {
+                self.notify(title, &message);
+            }
+        }
+
         let repeat = r.state == State::Stuck && self.notified_at.get().elapsed() >= REPEAT;
         if r.state != self.notified.get() || repeat {
             // Suspected does not clear an alert already given, so the same notification is not repeated.
@@ -330,15 +461,19 @@ impl Tray {
                 self.notified.set(r.state);
             }
             if let Some((title, message)) = text::alert(&r) {
-                let mut d = self.data();
-                d.uFlags = NIF_INFO;
-                d.dwInfoFlags = NIIF_WARNING;
                 self.notified_at.set(Instant::now());
-                copy_text(&self.tag(title.into()), &mut d.szInfoTitle);
-                copy_text(&message, &mut d.szInfo);
-                self.send(false, &d);
+                self.notify(title, &message);
             }
         }
+    }
+
+    fn notify(&self, title: &str, message: &str) {
+        let mut d = self.data();
+        d.uFlags = NIF_INFO;
+        d.dwInfoFlags = NIIF_WARNING;
+        copy_text(&self.tag(title.into()), &mut d.szInfoTitle);
+        copy_text(message, &mut d.szInfo);
+        self.send(false, &d);
     }
 
     fn send(&self, create: bool, d: &NOTIFYICONDATAW) {
@@ -374,10 +509,25 @@ impl Tray {
             if self.simulated {
                 add(0, tr("Simulation", "Simulação", "Simulación"));
             }
-            for line in text::menu_lines(&self.snapshot()) {
+            let r = self.snapshot();
+            for line in text::menu_lines(&r) {
                 add(0, &line);
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            if r.modes.available {
+                for (i, mode) in Mode::ALL.into_iter().enumerate() {
+                    let mut flags = MF_STRING;
+                    if Mode::shown_by(&r.reading) == Some(mode) {
+                        flags |= MF_CHECKED;
+                    }
+                    if r.modes.switching.is_some() {
+                        flags |= MF_GRAYED;
+                    }
+                    let text = HSTRING::from(text::mode_item(mode, &r.modes));
+                    let _ = AppendMenuW(menu, flags, CMD_MODE + i, &text);
+                }
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            }
             add(
                 CMD_OPEN,
                 tr("Open FanSentry", "Abrir FanSentry", "Abrir FanSentry"),
@@ -400,7 +550,13 @@ impl Tray {
             match choice.0 as usize {
                 CMD_OPEN => self.open(),
                 CMD_EXIT => self.exit(true),
-                _ => {}
+                command => {
+                    let mode = command.checked_sub(CMD_MODE).and_then(|i| Mode::ALL.get(i));
+                    // Choosing the mode already in use changes nothing.
+                    if let Some(mode) = mode {
+                        self.choose_mode(*mode);
+                    }
+                }
             }
         }
     }
@@ -477,6 +633,25 @@ impl Tray {
         }
     }
 
+    /// Is the person looking at the large window? The compact one has no room for messages.
+    fn window_in_front(&self) -> bool {
+        // While it is being used here, the window is on its way to the front.
+        let Ok(opened) = self.opened.try_borrow() else {
+            return true;
+        };
+        let window = opened.as_ref().and_then(|child| self.window_of(child));
+        window.is_some_and(|window| {
+            // SAFETY: plain queries; a window that is gone is not in front.
+            let (front, style) = unsafe {
+                (
+                    GetForegroundWindow(),
+                    GetWindowLongW(window, GWL_EXSTYLE) as u32,
+                )
+            };
+            window == front && style & WS_EX_TOPMOST.0 == 0
+        })
+    }
+
     /// The visible window of the process this tray opened, and not another one with the same title.
     fn window_of(&self, child: &Child) -> Option<HWND> {
         let title = HSTRING::from(fansentry_ui::title(self.simulated));
@@ -525,7 +700,7 @@ fn copy_text(text_: &str, target: &mut [u16]) {
 }
 
 pub fn open_history() {
-    let Some(folder) = History::default_path().and_then(|c| Some(c.parent()?.to_path_buf())) else {
+    let Some(folder) = history_path().and_then(|c| Some(c.parent()?.to_path_buf())) else {
         return;
     };
     // Through Explorer, with a full path: opening the folder directly, as administrator, could

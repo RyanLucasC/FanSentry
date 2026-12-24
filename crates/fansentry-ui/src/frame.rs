@@ -3,26 +3,35 @@
 
 use crate::ui::MainWindow;
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, PhysicalPosition};
-use std::cell::Cell;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::winit::window::WindowButtons;
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, PhysicalPosition, Weak};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTONULL,
+    MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect,
-    GetWindowThreadProcessId, SystemParametersInfoW, SPI_GETWORKAREA,
+    GetWindowThreadProcessId, SystemParametersInfoW, SC_MAXIMIZE, SPI_GETWORKAREA, WM_SYSCOMMAND,
 };
+
+thread_local! {
+    /// The window that goes to full screen from its title bar.
+    static MAXIMIZED: RefCell<Option<Weak<MainWindow>>> = const { RefCell::new(None) };
+}
 
 /// Size of the compact window, as in `window.slint`.
 const COMPACT: (f32, f32) = (312.0, 72.0);
@@ -90,9 +99,7 @@ pub fn uses_light_theme(choice: PCWSTR) -> bool {
 /// With `compact`, the window opens for the first time already small.
 pub fn connect_compact(window: &MainWindow, compact: bool) {
     if compact {
-        // SAFETY: plain query. The window does not know its own scale before it exists.
-        let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-        if let Some(p) = corner(scale) {
+        if let Some(p) = corner() {
             window.window().set_position(p);
         }
     }
@@ -113,17 +120,11 @@ pub fn connect_compact(window: &MainWindow, compact: bool) {
             let here = Some(window.window().position()).filter(|p| on_screen(*p));
             let next = if compact {
                 large.set(here);
-                small
-                    .get()
-                    .filter(|p| on_screen(*p))
-                    .or_else(|| corner(window.window().scale_factor()))
+                small.get().filter(|p| on_screen(*p)).or_else(corner)
             } else {
                 small.set(here);
                 // Opened already small: there is no earlier place, and the corner has no room.
-                large
-                    .get()
-                    .filter(|p| on_screen(*p))
-                    .or_else(|| middle(window.window().scale_factor()))
+                large.get().filter(|p| on_screen(*p)).or_else(middle)
             };
             if let Some(p) = next {
                 window.window().set_position(p);
@@ -146,13 +147,15 @@ pub fn connect_compact(window: &MainWindow, compact: bool) {
 
 /// Full screen. The window has a fixed layout, so it is the scale that grows, and text stays sharp.
 pub struct FullScreen {
-    /// Scale to go back to. `None` out of full screen.
-    normal: Cell<Option<f32>>,
+    on: Cell<bool>,
+    /// Windows already tells this program about the maximize button.
+    listening: Cell<bool>,
 }
 
 pub fn connect_full(window: &MainWindow) -> Rc<FullScreen> {
     let state = Rc::new(FullScreen {
-        normal: Cell::new(None),
+        on: Cell::new(false),
+        listening: Cell::new(false),
     });
     window.on_full_clicked({
         let (state, weak) = (Rc::clone(&state), window.as_weak());
@@ -167,20 +170,54 @@ pub fn connect_full(window: &MainWindow) -> Rc<FullScreen> {
 
 impl FullScreen {
     fn toggle(&self, window: &MainWindow) {
-        if let Some(scale) = self.normal.take() {
+        if self.on.take() {
             window.set_full(false);
-            set_scale(window, scale);
+            // The scale Windows wants now: the screen may be another one since it began.
+            if let Some(scale) = window.window().with_winit_window(|w| w.scale_factor()) {
+                set_scale(window, scale as f32);
+            }
             window.window().set_fullscreen(false);
         } else {
-            self.normal.set(Some(window.window().scale_factor()));
+            self.on.set(true);
             window.window().set_fullscreen(true);
             self.fit(window);
         }
     }
 
+    /// Keeps the maximize button of the title bar working: it opens full screen. The window has a
+    /// fixed size, so Slint turns the button off. Called now and then, once the window exists.
+    pub fn offer(&self, window: &MainWindow) {
+        if self.on.get() || window.get_compact() {
+            return;
+        }
+        let maximized = window.window().with_winit_window(|w| {
+            if w.enabled_buttons() != WindowButtons::all() {
+                w.set_enabled_buttons(WindowButtons::all());
+            }
+            if !self.listening.get() {
+                if let Ok(RawWindowHandle::Win32(handle)) = w.window_handle().map(|h| h.as_raw()) {
+                    MAXIMIZED.set(Some(window.as_weak()));
+                    let handle = HWND(handle.hwnd.get() as *mut _);
+                    // SAFETY: the window belongs to this thread, and the function never goes away.
+                    let done = unsafe { SetWindowSubclass(handle, Some(title_bar), 1, 0) };
+                    self.listening.set(done.as_bool());
+                }
+            }
+            // By another way, such as Win + Up.
+            let maximized = w.is_maximized();
+            if maximized {
+                w.set_maximized(false);
+            }
+            maximized
+        });
+        if maximized == Some(true) {
+            self.toggle(window);
+        }
+    }
+
     /// Fills the screen where the window is. Called again now and then: the resolution may change.
     pub fn fit(&self, window: &MainWindow) {
-        if self.normal.get().is_none() {
+        if !self.on.get() {
             return;
         }
         let Some((width, height)) = screen(window) else {
@@ -192,6 +229,32 @@ impl FullScreen {
         window.set_screen_height(height / scale);
         window.set_full(true);
     }
+}
+
+/// Maximize button, or two clicks on the title bar: full screen instead of a larger empty window.
+extern "system" fn title_bar(
+    window: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    // The last four bits belong to Windows.
+    if msg == WM_SYSCOMMAND && w.0 as u32 & 0xFFF0 == SC_MAXIMIZE {
+        let target = MAXIMIZED.with_borrow(Clone::clone);
+        // Later, and not from inside a message of the same window.
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(window) = target.and_then(|weak| weak.upgrade()) {
+                if !window.get_compact() && !window.get_full() {
+                    window.invoke_full_clicked();
+                }
+            }
+        });
+        return LRESULT(0);
+    }
+    // SAFETY: forwards the same arguments received from Windows.
+    unsafe { DefSubclassProc(window, msg, w, l) }
 }
 
 fn set_scale(window: &MainWindow, scale_factor: f32) {
@@ -284,9 +347,24 @@ fn work_area() -> Option<RECT> {
     Some(area)
 }
 
+/// Scale of the main screen, which may not be the one where the window is.
+fn main_scale() -> f32 {
+    let (mut x, mut y) = (0, 0);
+    // SAFETY: plain queries; the main screen always holds the point (0, 0).
+    let found = unsafe {
+        let main = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        GetDpiForMonitor(main, MDT_EFFECTIVE_DPI, &mut x, &mut y)
+    };
+    if found.is_ok() {
+        x as f32 / 96.0
+    } else {
+        1.0
+    }
+}
+
 /// Middle of the main screen, for the large window.
-fn middle(scale: f32) -> Option<PhysicalPosition> {
-    let area = work_area()?;
+fn middle() -> Option<PhysicalPosition> {
+    let (area, scale) = (work_area()?, main_scale());
     let place =
         |from: i32, to: i32, size: f32| from + ((to - from - (size * scale) as i32) / 2).max(0);
     Some(PhysicalPosition::new(
@@ -296,8 +374,8 @@ fn middle(scale: f32) -> Option<PhysicalPosition> {
 }
 
 /// Bottom right corner of the main screen, above the taskbar.
-fn corner(scale: f32) -> Option<PhysicalPosition> {
-    let area = work_area()?;
+fn corner() -> Option<PhysicalPosition> {
+    let (area, scale) = (work_area()?, main_scale());
     Some(PhysicalPosition::new(
         area.right - ((COMPACT.0 + MARGIN) * scale) as i32,
         area.bottom - ((COMPACT.1 + MARGIN) * scale) as i32,

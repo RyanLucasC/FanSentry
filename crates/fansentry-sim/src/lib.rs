@@ -1,5 +1,6 @@
 //! Simulated laptop, with the numbers measured on the Dell G15 5515 in November 2026.
 
+use fansentry_core::mode::Command;
 use fansentry_core::{Query, ReadError, Source};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,10 +15,12 @@ pub enum Scenario {
     Faulty,
     /// Another laptop: two CPU fans, no graphics card items, no G-Mode and newer profile codes.
     OtherModel,
+    /// Same as `Load`, but the laptop accepts a change of mode and stays as it was.
+    ModeFails,
 }
 
 impl Scenario {
-    pub const ALL: [(&'static str, Scenario); 7] = [
+    pub const ALL: [(&'static str, Scenario); 8] = [
         ("idle", Scenario::Idle),
         ("load", Scenario::Load),
         ("g-mode", Scenario::GMode),
@@ -25,6 +28,7 @@ impl Scenario {
         ("silent", Scenario::Silent),
         ("faulty", Scenario::Faulty),
         ("other-model", Scenario::OtherModel),
+        ("mode-fails", Scenario::ModeFails),
     ];
 
     pub fn by_name(name: &str) -> Option<Scenario> {
@@ -35,18 +39,67 @@ impl Scenario {
     }
 }
 
+/// What goes wrong when the mode is changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Commands get the firmware's error number.
+    Refuses,
+    /// The profile command is accepted and changes nothing.
+    IgnoresProfile,
+    /// Same, for the Game Shift toggle.
+    IgnoresToggle,
+    /// The interface stops replying at the first command.
+    GoesSilent,
+    /// The mode changes, but the fans stay at the same speed.
+    FansStay,
+    /// The mode changes and the fans really stop.
+    FansStop,
+}
+
 #[derive(Debug)]
 pub struct Simulator {
     pub scenario: Scenario,
     /// Everything that was requested, for the tests to check.
     pub requests: Vec<(Query, u8)>,
+    /// Every command received.
+    pub commands: Vec<Command>,
+    pub fault: Option<Fault>,
+    /// Speed readings that still come as zero: the real firmware does this after a change of mode.
+    pub zeros: u32,
+    /// Readings that still fail with a passing Windows error.
+    pub failing_reads: u32,
+    /// Current profile and Game Shift, once a command changed them.
+    changed: Option<(u32, u32)>,
 }
 
 impl Simulator {
+    /// Someone pressed the G key: Game Shift changes behind the program's back.
+    pub fn press_g_key(&mut self) {
+        let (profile, shift) = self.mode();
+        self.changed = Some((profile, 1 - shift));
+    }
+
+    /// Alienware Command Center left the laptop in this profile.
+    pub fn set_profile(&mut self, code: u8) {
+        self.changed = Some((code.into(), self.mode().1));
+    }
+
+    fn mode(&self) -> (u32, u32) {
+        self.changed.unwrap_or(match self.scenario {
+            Scenario::GMode => (0xAB, 1),
+            _ => (0x97, 0),
+        })
+    }
+
     pub fn new(scenario: Scenario) -> Simulator {
         Simulator {
             scenario,
             requests: Vec::new(),
+            commands: Vec::new(),
+            fault: (scenario == Scenario::ModeFails).then_some(Fault::IgnoresToggle),
+            zeros: 0,
+            failing_reads: 0,
+            changed: None,
         }
     }
 }
@@ -59,12 +112,48 @@ impl Source for Simulator {
         })
     }
 
+    fn command(&mut self, command: Command) -> Result<u32, ReadError> {
+        self.commands.push(command);
+        let (profile, shift) = self.mode();
+        match (self.scenario, self.fault) {
+            (Scenario::Silent, _) => return Err(ReadError::NoReply),
+            (_, Some(Fault::GoesSilent)) => {
+                self.scenario = Scenario::Silent;
+                return Err(ReadError::NoReply);
+            }
+            (_, Some(Fault::Refuses)) => return Ok(u32::MAX),
+            _ => {}
+        }
+        match command.call() {
+            ("Thermal_Control", number) if number & 0xFF == 1 => {
+                if self.fault != Some(Fault::IgnoresProfile) {
+                    self.changed = Some((number >> 8, shift));
+                    self.zeros = match self.fault {
+                        Some(Fault::FansStop) => u32::MAX,
+                        _ => 6,
+                    };
+                }
+            }
+            ("GameShiftStatus", 1) => {
+                if self.fault != Some(Fault::IgnoresToggle) {
+                    self.changed = Some((profile, 1 - shift));
+                }
+            }
+            _ => return Ok(u32::MAX),
+        }
+        Ok(0)
+    }
+
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError> {
         self.requests.push((query, argument));
+        if self.failing_reads > 0 {
+            self.failing_reads -= 1;
+            return Err(ReadError::System("busy".into()));
+        }
         // CPU °C, GPU °C, CPU RPM, GPU RPM, profile, G-Mode
-        let (cpu, gpu, cpu_speed, gpu_speed, profile, g) = match self.scenario {
+        let (mut cpu, gpu, mut cpu_speed, mut gpu_speed, mut profile, mut g) = match self.scenario {
             Scenario::Idle => (48, 44, 0, 0, 0x97, 0),
-            Scenario::Load => (90, 74, 3_400, 3_100, 0x97, 0),
+            Scenario::Load | Scenario::ModeFails => (90, 74, 3_400, 3_100, 0x97, 0),
             Scenario::GMode => (82, 68, 5_000, 4_700, 0xAB, 1),
             Scenario::Stuck => (91, 78, 2_800, 2_500, 0x97, 0),
             Scenario::Silent => return Err(ReadError::NoReply),
@@ -84,6 +173,20 @@ impl Source for Simulator {
             }
             Scenario::Faulty => (0, 250, u32::MAX, 60_000, 0x97, 7),
         };
+        if let Some(mode) = self.changed.filter(|_| self.scenario != Scenario::Faulty) {
+            (profile, g) = mode;
+            if self.fault != Some(Fault::FansStay) {
+                (cpu, cpu_speed, gpu_speed) = match (profile, self.scenario) {
+                    (0xAB, _) => (cpu.min(82), 5_000, 4_700),
+                    (_, Scenario::GMode) => (88, 3_400, 3_100),
+                    _ => (cpu, cpu_speed, gpu_speed),
+                };
+            }
+        }
+        if query == Query::Speed && self.zeros > 0 {
+            self.zeros -= 1;
+            return Ok(0);
+        }
         let error = u32::MAX;
         Ok(match (query, argument) {
             (Query::Description, _) => 0x01_00_02_02,

@@ -1,16 +1,20 @@
 //! The only part of FanSentry that talks to the hardware, through Dell's Windows interface (WMI).
 //!
-//! It only accepts [`Query`], the core's closed list of readings.
+//! It only accepts the core's closed lists: [`Query`], the readings, and [`Command`], the two
+//! commands that change the mode.
 
+use fansentry_core::mode::Command;
 use fansentry_core::{Language, Query, ReadError, Source, Theme, Unit, HEAT_LIMITS};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::core::{w, BSTR, PCWSTR};
+use windows::core::{w, Owned, BSTR, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, E_ACCESSDENIED,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, E_ACCESSDENIED, HANDLE,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::Security::TOKEN_QUERY;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
@@ -25,8 +29,9 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    OpenMutexW, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
-    ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy, SYNCHRONIZATION_SYNCHRONIZE,
+    GetCurrentProcess, OpenMutexW, OpenProcessToken, ProcessExtensionPointDisablePolicy,
+    ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy,
+    SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Wmi::{
@@ -34,6 +39,7 @@ use windows::Win32::System::Wmi::{
     WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE, WBEM_E_NOT_FOUND, WBEM_E_NOT_SUPPORTED,
     WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
 };
+use windows::Win32::UI::Shell::GetUserProfileDirectoryW;
 
 /// Longest wait to connect or for each reading.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -43,9 +49,25 @@ const RECONNECT: Duration = Duration::from_secs(60);
 const CONNECTION_LOST: u32 = 3;
 const CLASS_NAME: &str = "AWCCWmiMethodFunction";
 
+/// Everything that can be sent to the firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Call {
+    Read(Query, u8),
+    Change(Command),
+}
+
+impl Call {
+    /// Method and number.
+    fn parts(self) -> (&'static str, u32) {
+        match self {
+            Call::Read(query, argument) => (query.pair().0, query.pack(argument)),
+            Call::Change(command) => command.call(),
+        }
+    }
+}
+
 struct Request {
-    query: Query,
-    argument: u8,
+    call: Call,
     reply: Sender<Result<u32, ReadError>>,
 }
 
@@ -59,6 +81,24 @@ pub struct Laptop {
     silences: u32,
     /// Windows errors in a row.
     errors: u32,
+    /// A command that got no reply in time. It may still happen, so no other goes out before it ends.
+    late: Option<Receiver<Result<u32, ReadError>>>,
+}
+
+/// `%LOCALAPPDATA%\\FanSentry\\history.csv`, without trusting that variable: any program of the
+/// same user can change it, and FanSentry writes there as administrator.
+pub fn history_path() -> Option<PathBuf> {
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    // SAFETY: the token is closed at the end; `length` states the real size of `path`.
+    unsafe {
+        let mut token = Owned::new(HANDLE::default());
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut *token).ok()?;
+        GetUserProfileDirectoryW(*token, Some(PWSTR(path.as_mut_ptr())), &mut length).ok()?;
+    }
+    let end = path.iter().position(|c| *c == 0)?;
+    let profile = PathBuf::from(String::from_utf16(&path[..end]).ok()?);
+    Some(profile.join(r"AppData\Local\FanSentry\history.csv"))
 }
 
 /// Held by the tray that records the history, while it runs.
@@ -89,12 +129,38 @@ impl Laptop {
             paused_until: None,
             silences: 0,
             errors: 0,
+            late: None,
         }
     }
 
     fn pause(&mut self) {
         self.paused_until = Some(Instant::now() + RECONNECT * 2u32.pow(self.silences.min(5)));
         self.silences += 1;
+    }
+
+    fn send(&mut self, call: Call) -> Result<u32, ReadError> {
+        let (reply, arrival) = mpsc::channel();
+        let result = match self.requests.send(Request { call, reply }) {
+            Ok(()) => wait_for(&arrival),
+            Err(_) => Err(ReadError::NoReply),
+        };
+        match &result {
+            Err(ReadError::NoReply) => {
+                self.pause();
+                if matches!(call, Call::Change(_)) {
+                    self.late = Some(arrival);
+                }
+            }
+            // Dell's interface may have been reloaded, and this connection still looks at the old one.
+            Err(ReadError::System(_) | ReadError::NoInterface | ReadError::NoPermission) => {
+                self.errors += 1;
+                if self.errors >= CONNECTION_LOST {
+                    self.paused_until = Some(Instant::now() + TIMEOUT);
+                }
+            }
+            _ => (self.silences, self.errors) = (0, 0),
+        }
+        result
     }
 }
 
@@ -129,27 +195,21 @@ impl Source for Laptop {
             self.paused_until = None;
             self.errors = 0;
         }
-        let (reply, arrival) = mpsc::channel();
-        let request = Request {
-            query,
-            argument,
-            reply,
-        };
-        let result = match self.requests.send(request) {
-            Ok(()) => wait_for(&arrival),
-            Err(_) => Err(ReadError::NoReply),
-        };
-        match &result {
-            Err(ReadError::NoReply) => self.pause(),
-            Err(ReadError::System(_)) => {
-                self.errors += 1;
-                if self.errors >= CONNECTION_LOST {
-                    self.paused_until = Some(Instant::now() + TIMEOUT);
-                }
-            }
-            _ => (self.silences, self.errors) = (0, 0),
+        self.send(Call::Read(query, argument))
+    }
+
+    /// Never the first call of a connection: a command does not reconnect nor wait in line.
+    fn command(&mut self, command: Command) -> Result<u32, ReadError> {
+        if self.paused_until.is_some() {
+            return Err(ReadError::NoReply);
         }
-        result
+        if let Some(late) = &self.late {
+            if late.try_recv() == Err(TryRecvError::Empty) {
+                return Err(ReadError::NoReply);
+            }
+            self.late = None;
+        }
+        self.send(Call::Change(command))
     }
 }
 
@@ -187,7 +247,7 @@ fn work(queue: Receiver<Request>, notify: Sender<Result<(), ReadError>>) {
         return;
     }
     for p in queue {
-        let r = connection.call(p.query, p.argument).map_err(translate);
+        let r = connection.call(p.call).map_err(translate);
         let _ = p.reply.send(r);
     }
 }
@@ -272,8 +332,9 @@ impl Connection {
         }
     }
 
-    fn call(&self, query: Query, argument: u8) -> windows::core::Result<u32> {
-        let method = BSTR::from(query.pair().0);
+    fn call(&self, call: Call) -> windows::core::Result<u32> {
+        let (method, number) = call.parts();
+        let method = BSTR::from(method);
         // SAFETY: COM active on this thread; objects and local pointers live until the end of the block.
         unsafe {
             let mut template = None;
@@ -286,7 +347,7 @@ impl Connection {
             let missing =
                 || windows::core::Error::from_hresult(windows::core::HRESULT(WBEM_E_NOT_FOUND.0));
             let input = template.ok_or_else(missing)?.SpawnInstance(0)?;
-            let number = VARIANT::from(query.pack(argument) as i32);
+            let number = VARIANT::from(number as i32);
             input.Put(w!("arg2"), 0, &number, 0)?;
             let mut output = None;
             self.service.ExecMethod(
@@ -367,6 +428,7 @@ const UNIT: PCWSTR = w!("Temperature");
 const THEME: PCWSTR = w!("Theme");
 const HEAT: PCWSTR = w!("HighTemperature");
 const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
+const RESCUE: PCWSTR = w!("GModeIfStuck");
 const LIGHT: PCWSTR = w!("Light");
 const LIGHT_CONTROL: PCWSTR = w!("LightControl");
 const LIGHT_STATUS: PCWSTR = w!("LightStatus");
@@ -434,6 +496,15 @@ pub fn load_tray_number() -> bool {
 
 pub fn save_tray_number(on: bool) {
     save_text(TRAY_NUMBER, if on { "on" } else { "off" });
+}
+
+/// Did the person allow turning G-Mode on when a fan gets stuck? Off without a choice.
+pub fn load_rescue() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, RESCUE).as_deref() == Some("on")
+}
+
+pub fn save_rescue(on: bool) {
+    save_text(RESCUE, if on { "on" } else { "off" });
 }
 
 /// Colors and effect of the keyboard, as text. Whoever uses it must check it.
@@ -528,16 +599,64 @@ mod tests {
     }
 
     #[test]
+    fn a_command_goes_as_it_is_and_never_to_a_silent_interface() {
+        let (requests, queue) = mpsc::channel::<Request>();
+        let (seen, calls) = mpsc::channel();
+        thread::spawn(move || {
+            for p in queue {
+                let _ = seen.send(p.call);
+                let _ = p.reply.send(Ok(0));
+            }
+        });
+        let mut n = Laptop::with(requests);
+        assert_eq!(n.command(Command::ToggleGameShift), Ok(0));
+        let call = calls.recv().unwrap();
+        assert_eq!(call, Call::Change(Command::ToggleGameShift));
+        assert_eq!(call.parts(), ("GameShiftStatus", 1));
+        assert_eq!(Call::Read(Query::GMode, 0).parts(), ("GameShiftStatus", 2));
+        n.pause();
+        assert_eq!(n.command(Command::ToggleGameShift), Err(ReadError::NoReply));
+        assert!(calls.try_recv().is_err(), "nothing may be sent");
+    }
+
+    #[test]
+    fn history_goes_to_the_profile_of_the_user() {
+        let expected =
+            std::env::var("USERPROFILE").unwrap() + r"\AppData\Local\FanSentry\history.csv";
+        assert_eq!(history_path(), Some(PathBuf::from(expected)));
+    }
+
+    /// A command without a reply may still happen: a second one could undo it.
+    #[test]
+    fn no_command_goes_out_while_a_late_one_may_still_happen() {
+        let (requests, calls) = mpsc::channel::<Request>();
+        let mut n = Laptop::with(requests);
+        let (late, arrival) = mpsc::channel();
+        n.late = Some(arrival);
+        assert_eq!(n.command(Command::ToggleGameShift), Err(ReadError::NoReply));
+        assert!(calls.try_recv().is_err(), "nothing may be sent");
+        late.send(Ok(0)).unwrap();
+        thread::spawn(move || calls.recv().unwrap().reply.send(Ok(0)));
+        assert_eq!(n.command(Command::ToggleGameShift), Ok(0));
+    }
+
+    #[test]
     fn lost_connection_triggers_a_reconnect() {
         let (requests, queue) = mpsc::channel::<Request>();
         thread::spawn(move || {
             for p in queue {
-                let _ = p.reply.send(Err(ReadError::System("RPC".into())));
+                // Also when Dell's interface was reloaded.
+                let error = match p.call {
+                    Call::Read(Query::Speed, _) => ReadError::NoInterface,
+                    _ => ReadError::System("RPC".into()),
+                };
+                let _ = p.reply.send(Err(error));
             }
         });
         let mut n = Laptop::with(requests);
         for attempt in 1..=CONNECTION_LOST {
-            assert!(n.query(Query::Temperature, 1).is_err());
+            let query = [Query::Temperature, Query::Speed][attempt as usize % 2];
+            assert!(n.query(query, 1).is_err());
             assert_eq!(n.paused_until.is_some(), attempt == CONNECTION_LOST);
         }
     }

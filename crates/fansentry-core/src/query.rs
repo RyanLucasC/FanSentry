@@ -1,10 +1,11 @@
+use crate::mode::Command;
 use crate::trf;
 use std::fmt;
 
-/// Closed list of everything the program may ask the laptop. All of it is read-only.
+/// Closed list of every reading the program may ask of the laptop.
 ///
-/// Whatever controls the hardware has no variant here, so it cannot even be requested:
-/// `Thermal_Control` and `GameShiftStatus` `0x01` (which toggles G-Mode).
+/// Whatever changes the hardware has no variant here, so it cannot be sent as a reading:
+/// `Thermal_Control` and `GameShiftStatus` `0x01` only exist in [`Command`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Query {
     /// How many fans, sensors and profiles exist.
@@ -141,6 +142,11 @@ impl std::error::Error for ReadError {}
 pub trait Source {
     /// Returns the raw number. `0xFFFFFFFF` must still be treated as an error.
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError>;
+
+    /// Changes the fans. A source that does not say how refuses everything.
+    fn command(&mut self, command: Command) -> Result<u32, ReadError> {
+        Err(ReadError::Refused(command.call().0.into()))
+    }
 
     /// Model name reported by the BIOS, for example "Dell G15 5515".
     fn model(&self) -> Option<String> {

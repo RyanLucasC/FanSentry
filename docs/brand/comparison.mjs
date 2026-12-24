@@ -8,11 +8,11 @@ const COLORS = {
 };
 const TEXTS = {
   '': [
-    ['Memory in the background', '4 MB', 4, 'at least 340 MB', 340],
+    ['Memory in the background', '6 MB', 6, 'at least 340 MB', 340],
     ['Disk space', '16 MB', 16, '1.1 GB', 1126],
   ],
   '-pt': [
-    ['Memória em segundo plano', '4 MB', 4, 'pelo menos 340 MB', 340],
+    ['Memória em segundo plano', '6 MB', 6, 'pelo menos 340 MB', 340],
     ['Espaço em disco', '16 MB', 16, '1,1 GB', 1126],
   ],
 };

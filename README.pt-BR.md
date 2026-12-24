@@ -19,7 +19,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/comparison-pt-dark.svg">
-    <img src="docs/brand/comparison-pt-light.svg" alt="O FanSentry usa 4 MB de memória em segundo plano e 16 MB em disco. O Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco." width="800">
+    <img src="docs/brand/comparison-pt-light.svg" alt="O FanSentry usa 6 MB de memória em segundo plano e 16 MB em disco. O Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco." width="800">
   </picture>
 </p>
 
@@ -29,7 +29,7 @@
 
 O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz muita coisa. Para quem só quer acompanhar temperatura e ventoinhas, ele é pesado. O FanSentry faz essa parte sem atrapalhar.
 
-**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry ficou em 4 MB e o Command Center variou de 343 a 956 MB. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também controla as ventoinhas e os perfis térmicos.
+**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry 0.4.1 ficou em 4 MB e o Command Center variou de 343 a 956 MB. A próxima versão tem também um pequeno processo que reabre o FanSentry se ele falhar: os dois juntos ficaram em 5,6 MB durante 1 minuto. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também tem curva de ventoinha, mais perfis térmicos e overclock.
 
 ## O que faz
 
@@ -37,11 +37,13 @@ O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
 - **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
-- **Discreto:** fica perto do relógio, com janela compacta para jogos e tela cheia com F11.
+- **Discreto:** fica perto do relógio, com janela compacta para jogos e tela cheia pelo botão de maximizar ou F11.
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 
-O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil nem o G-Mode. Ele só muda a luz do teclado e o modo de energia do Windows, e só se você escolher. Não usa internet, não coleta dados e não instala driver.
+**A versão 0.4.1 não controla as ventoinhas.** A próxima vai trocar entre **Equilibrado** e **G-Mode**, só no Dell G15 5515 e só se você escolher. A troca foi testada uma vez no notebook real, em 24 de dezembro de 2026, nos dois sentidos.
+
+Os dois modos são do próprio notebook, que continua comandando as ventoinhas mesmo se o FanSentry fechar. O FanSentry nunca define a rotação por conta própria. Não usa internet, não coleta dados e não instala driver.
 
 ## Como foi feito
 
@@ -71,13 +73,15 @@ Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook.
 
 Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
 
+A próxima versão também terá uma opção, desligada de fábrica, para ligar o G-Mode uma vez quando isso acontecer com a ventoinha do processador. Ainda não se sabe se isso solta uma ventoinha travada no G15 5515.
+
 </details>
 
 ## Outros modelos
 
-O FanSentry pergunta ao notebook quais ventoinhas, sensores e perfis ele tem. Por isso deve funcionar em outros modelos com a interface AWCC da Dell. O [driver do Linux](https://docs.kernel.org/wmi/devices/alienware-wmi.html) para essa mesma interface lista os Dell G15, G16, G3 e G5 e os Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 e Aurora.
+O FanSentry pergunta ao notebook quais ventoinhas, sensores e perfis ele tem. Por isso, também deve conseguir ler outros modelos com a interface AWCC da Dell. O [driver do Linux](https://docs.kernel.org/wmi/devices/alienware-wmi.html) para essa mesma interface lista os Dell G15, G16, G3 e G5 e os Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 e Aurora.
 
-**Só o G15 5515 foi testado no aparelho de verdade.** Os outros foram testados em simulação. Modelos com duas ventoinhas de CPU ou de GPU mostram a mais lenta de cada par. Se o notebook não informa nada da placa de vídeo, a janela diz isso.
+**Só o G15 5515 foi testado no aparelho de verdade.** Os outros foram testados em simulação. Modelos com duas ventoinhas de CPU ou de GPU mostram a mais lenta de cada par. Se o notebook não informa nada da placa de vídeo, a janela diz isso. Nesses modelos o FanSentry só lê as ventoinhas: a troca de modo não aparece.
 
 **Luzes do teclado:** muitos modelos Dell e Alienware usam o mesmo controlador USB (`187C:0550`), mas com outras zonas. O FanSentry lê as zonas na descrição que o Alienware Command Center deixa em `ProgramData`, ou reconhece o G15 5515 pelo nome. Se nenhum dos dois indicar quatro zonas conhecidas, ele não envia nada e a página avisa. Teclados com luz em cada tecla não são compatíveis.
 
@@ -112,6 +116,8 @@ Para remover:
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Remove
 ```
 
+Se o G-Mode estiver ligado, escolha antes o Equilibrado: o notebook fica no último modo usado.
+
 O histórico fica em `%LOCALAPPDATA%\FanSentry`. Apague essa pasta se não quiser guardá-lo.
 
 ## Testar sem o notebook
@@ -122,7 +128,7 @@ O simulador funciona em qualquer PC com Windows 11, sem administrador:
 .\fansentry-tray.exe --simulate load
 ```
 
-Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido) e `other-model` (outro modelo). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
+Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido), `other-model` (outro modelo) e, a partir da próxima versão, `mode-fails` (a troca de modo falha). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
 
 ## Usar no terminal
 
@@ -148,7 +154,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Troca entre Balanced e G-Mode. Depois, curva de ventoinha. Os efeitos de luz do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
+Publicar a troca entre Equilibrado e G-Mode. Depois, a curva de ventoinha. Os efeitos de luz do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 

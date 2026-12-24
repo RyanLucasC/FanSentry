@@ -1,6 +1,8 @@
 //! Background reading for the tray and the window. It only delivers snapshots.
 
-use crate::{tr, trf, Detector, History, Inventory, ReadError, Reading, Source, State};
+use crate::mode::{switch, Mode, ModeStatus, SwitchError, G_MODE_RPM};
+use crate::{tr, trf, Detector, History, Inventory, Profile, ReadError, Reading, Source, State};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -16,7 +18,16 @@ const MAX_SLEEP: Duration = Duration::from_secs(30);
 /// A longer silence means the monitor stopped. Whoever shows the data must say so.
 pub const SILENCE: Duration = Duration::from_secs(60);
 
+/// How long the fan has to follow G-Mode. It was measured at 10 s.
+const FOLLOW: Duration = Duration::from_secs(20);
+/// After a change of mode the firmware reports 0 RPM for about 6 s, with the fans still running.
+const SETTLING: Duration = Duration::from_secs(10);
+/// How long a failed switch stays on screen.
+const SHOW_PROBLEM: Duration = Duration::from_secs(60);
+
 pub enum Control {
+    /// The person chose a mode.
+    Switch(Mode),
     Suspend,
     Resume,
     Stop,
@@ -27,6 +38,9 @@ pub struct Snapshot {
     pub reading: Reading,
     pub state: State,
     pub problem: Option<String>,
+    pub modes: ModeStatus,
+    /// The mode has just changed and the speeds are not known yet. Not a failure.
+    pub settling: bool,
 }
 
 impl Snapshot {
@@ -35,6 +49,8 @@ impl Snapshot {
             reading: Reading::default(),
             state: State::Normal,
             problem: Some(tr("Connecting...", "Conectando...", "Conectando...").into()),
+            modes: ModeStatus::default(),
+            settling: false,
         }
     }
 }
@@ -77,7 +93,134 @@ impl Watchdog {
                 )
                 .into(),
             ),
+            modes: ModeStatus::default(),
+            settling: false,
         })
+    }
+}
+
+/// Finds the false zeros after a change of mode, whoever made it.
+#[derive(Default)]
+struct Settling {
+    profile: Option<Profile>,
+    g_mode: Option<bool>,
+    changed: Option<Duration>,
+}
+
+impl Settling {
+    /// Takes the false zeros out of the reading. Returns whether the CPU fan and the graphics card
+    /// fan had one.
+    fn clean(&mut self, now: Duration, reading: &mut Reading) -> (bool, bool) {
+        // A failed reading of the mode is not a change of mode.
+        let profile = reading.profile.or(self.profile);
+        let g_mode = reading.g_mode.or(self.g_mode);
+        if (self.profile.is_some() && self.profile != profile)
+            || (self.g_mode.is_some() && self.g_mode != g_mode)
+        {
+            self.changed = Some(now);
+        }
+        (self.profile, self.g_mode) = (profile, g_mode);
+        let recent = |at| now.saturating_sub(at) < SETTLING;
+        if !self.changed.is_some_and(recent) {
+            return (false, false);
+        }
+        let clean = |rpm: &mut Option<u16>| rpm.take_if(|v| *v == 0).is_some();
+        (clean(&mut reading.cpu_rpm), clean(&mut reading.gpu_rpm))
+    }
+}
+
+/// What the monitor asks before it changes the mode.
+#[derive(Clone, Copy)]
+pub struct Rules {
+    /// Is Alienware Command Center running? Two programs must not command the same fans.
+    pub conflict: fn() -> bool,
+    /// Did the person allow turning G-Mode on by itself when a fan gets stuck?
+    pub rescue: fn() -> bool,
+}
+
+/// The switches of this run and what is still to be checked about them.
+#[derive(Default)]
+struct Switcher {
+    status: ModeStatus,
+    /// When G-Mode was confirmed, until the fan follows it.
+    following: Option<Duration>,
+    problem_since: Duration,
+    /// Already tried for the current stuck fan: a second try would not help.
+    rescue_tried: bool,
+}
+
+impl Switcher {
+    fn fail(&mut self, now: Duration, e: SwitchError) {
+        (self.status.problem, self.problem_since) = (Some(e), now);
+    }
+
+    /// Looks at a new reading. Returns the mode to turn on, if the fan is stuck.
+    fn observe(
+        &mut self,
+        now: Duration,
+        reading: &Reading,
+        state: State,
+        rules: Rules,
+    ) -> Option<Mode> {
+        let in_g_mode = reading.profile == Some(Profile::GMode);
+        if now.saturating_sub(self.problem_since) >= SHOW_PROBLEM {
+            self.status.problem = None;
+        }
+        if let (Some(since), Some(rpm)) = (self.following, reading.cpu_rpm) {
+            if rpm >= G_MODE_RPM || (reading.profile.is_some() && !in_g_mode) {
+                self.following = None;
+            } else if now.saturating_sub(since) >= FOLLOW {
+                self.following = None;
+                self.fail(now, SwitchError::FanDidNotFollow);
+            }
+        }
+        if reading.profile.is_some() && !in_g_mode {
+            self.status.rescued = false;
+        }
+        if state == State::Normal {
+            self.rescue_tried = false;
+        }
+        let rescue = state == State::Stuck
+            && self.status.available
+            && !in_g_mode
+            && !self.rescue_tried
+            && (rules.rescue)()
+            // Tried again as soon as the other program closes.
+            && !(rules.conflict)();
+        self.rescue_tried |= rescue;
+        rescue.then_some(Mode::GMode)
+    }
+
+    fn switch(
+        &mut self,
+        opened: Option<&mut (Box<dyn Source>, Inventory)>,
+        mode: Mode,
+        began: Instant,
+        rules: Rules,
+        pause: &mut dyn FnMut(Duration) -> bool,
+    ) {
+        (self.following, self.status.problem) = (None, None);
+        let result = match opened {
+            Some((source, inventory)) => match inventory.balanced {
+                Some(_) if (rules.conflict)() => Err(SwitchError::Conflict),
+                Some(b) => switch(source.as_mut(), b, mode, pause),
+                None => Err(SwitchError::NotAvailable),
+            },
+            None => Err(SwitchError::NotAvailable),
+        };
+        let now = began.elapsed();
+        match result {
+            Ok(()) if mode == Mode::GMode => self.following = Some(now),
+            Ok(()) => {}
+            Err(e) => self.fail(now, e),
+        }
+    }
+
+    /// The laptop woke up: what was being watched before the sleep is over.
+    fn wake(&mut self, now: Duration) {
+        (self.following, self.rescue_tried) = (None, false);
+        // A failure from right before the sleep has not been seen yet.
+        self.problem_since = now;
     }
 }
 
@@ -90,6 +233,7 @@ pub fn run(
     path: Option<PathBuf>,
     timestamp: fn() -> String,
     past: &[(Duration, Reading)],
+    rules: Rules,
     controls: Receiver<Control>,
     deliver: impl Fn(Snapshot),
 ) {
@@ -99,6 +243,12 @@ pub fn run(
     let mut laptop: Option<Inventory> = None;
     let mut opened: Option<(Box<dyn Source>, Inventory)> = None;
     let mut history = None;
+    let mut switcher = Switcher::default();
+    let (mut settling, mut state) = (Settling::default(), State::Normal);
+    // The mode to change to, and whether it is because of a stuck fan.
+    let mut wanted: Option<(Mode, bool)> = None;
+    // Controls that arrived during a switch, still to be handled.
+    let mut pending = VecDeque::new();
     // Each attempt may leave a thread stuck inside Windows: the pause doubles, up to half an hour.
     let (mut attempts, mut next_try, mut reason) = (0u32, Duration::ZERO, ReadError::NoReply);
     loop {
@@ -128,7 +278,25 @@ pub fn run(
                 }
             }
         }
-        let (reading, mut wait) = match &mut opened {
+        if let Some((mode, rescue)) = wanted.take() {
+            let mut pause = |time| {
+                std::thread::sleep(time);
+                pending.extend(controls.try_iter());
+                !pending
+                    .iter()
+                    .any(|c| matches!(c, Control::Suspend | Control::Resume))
+            };
+            switcher.switch(opened.as_mut(), mode, began, rules, &mut pause);
+            let problem = switcher.status.problem;
+            switcher.status.rescued = rescue && problem.is_none();
+            if problem
+                .is_some_and(|e| !matches!(e, SwitchError::Conflict | SwitchError::NotAvailable))
+            {
+                // It may have changed and gone back, which the readings do not show.
+                settling.changed = Some(began.elapsed());
+            }
+        }
+        let (mut reading, mut wait) = match &mut opened {
             Some((source, inventory)) => (Reading::take(source.as_mut(), inventory), INTERVAL),
             None => (
                 Reading {
@@ -139,7 +307,10 @@ pub fn run(
             ),
         };
         let failed = !reading.failures.is_empty();
-        let state = detector.observe(base + began.elapsed(), &reading);
+        let (cpu_settles, gpu_settles) = settling.clean(began.elapsed(), &mut reading);
+        if !cpu_settles {
+            state = detector.observe(base + began.elapsed(), &reading);
+        }
         let recorded = record(&mut history, path.as_ref(), &timestamp(), &reading, state);
         let problem = match (reading.failures.first(), recorded) {
             (Some((name, e)), _) => Some(format!("{name}: {e}")),
@@ -150,16 +321,44 @@ pub fn run(
             )),
             (None, Ok(())) => None,
         };
-        deliver(Snapshot {
-            reading,
-            state,
-            problem,
-        });
+        switcher.status.available = opened.as_ref().is_some_and(|(_, i)| i.balanced.is_some());
+        let rescue = switcher.observe(began.elapsed(), &reading, state, rules);
+        let seen = state;
+        let snapshot = |modes| Snapshot {
+            reading: reading.clone(),
+            state: seen,
+            problem: problem.clone(),
+            modes,
+            settling: cpu_settles || gpu_settles,
+        };
+        deliver(snapshot(ModeStatus {
+            switching: rescue,
+            ..switcher.status
+        }));
+        if let Some(mode) = rescue {
+            (wanted, wait) = (Some((mode, true)), Duration::ZERO);
+        }
+        // While the laptop sleeps or has just woken up, no command is sent to it.
+        let mut quiet = false;
         loop {
-            match controls.recv_timeout(wait) {
+            match pending
+                .pop_front()
+                .map_or_else(|| controls.recv_timeout(wait), Ok)
+            {
                 Err(RecvTimeoutError::Timeout) => break,
                 Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Ok(Control::Suspend) => wait = MAX_SLEEP,
+                Ok(Control::Switch(mode)) => {
+                    deliver(snapshot(ModeStatus {
+                        switching: Some(mode),
+                        problem: None,
+                        ..switcher.status
+                    }));
+                    wanted = Some((mode, false));
+                    if !quiet {
+                        break;
+                    }
+                }
+                Ok(Control::Suspend) => (wanted, quiet, wait) = (None, true, MAX_SLEEP),
                 // Time asleep does not count as a stuck fan.
                 Ok(Control::Resume) => {
                     detector = laptop
@@ -169,8 +368,10 @@ pub fn run(
                         // Starts over instead of waiting for the pause from before the sleep.
                         opened = None;
                     }
+                    state = State::Normal;
+                    switcher.wake(began.elapsed());
                     (attempts, next_try) = (0, Duration::ZERO);
-                    wait = SETTLE;
+                    (wanted, quiet, wait) = (None, true, SETTLE);
                 }
             }
         }

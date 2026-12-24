@@ -1,3 +1,4 @@
+use crate::mode::Balanced;
 use crate::{tr, trf, Query, ReadError, Source};
 use std::fmt;
 
@@ -114,6 +115,9 @@ pub struct Inventory {
     pub slow_cpu_rpm: u16,
     /// Same, in the profiles that keep the fan slow on purpose.
     pub quiet_cpu_rpm: u16,
+    /// Code that goes back to Balanced. Without it, the mode is never changed: either the model was
+    /// not tested, or it has no G-Mode, or its firmware does not list Balanced.
+    pub balanced: Option<Balanced>,
 }
 
 impl Inventory {
@@ -129,13 +133,30 @@ impl Inventory {
         for position in 0..fans + sensors {
             codes.push((read_raw(source, Query::Identifier, position as u8)? & 0xFF) as u8);
         }
+        let listed = fans + sensors;
         let sensors = codes.split_off(fans as usize);
-        let has_g_mode = match read_raw(source, Query::GMode, 0) {
+        let has_g_mode = match insist(source, Query::GMode, 0) {
             Ok(_) => true,
             Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
             Err(_) => false,
         };
         let measured = source.model().is_some_and(|m| is_measured(&m));
+        let mut balanced = None;
+        if measured && has_g_mode {
+            // The profiles come last, after items nobody has explained yet.
+            let first = listed + (description >> 16 & 0xFF);
+            let profiles = description >> 24;
+            if first + profiles <= MAX_ITEMS {
+                for position in first..first + profiles {
+                    // Without this list the mode cannot change, but the readings go on.
+                    match insist(source, Query::Identifier, position as u8) {
+                        Ok(code) => balanced = balanced.or(Balanced::from_code(code)),
+                        Err(e @ (ReadError::NoReply | ReadError::NoPermission)) => return Err(e),
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
         let slow_cpu_rpm = if measured {
             MEASURED_SLOW_RPM
         } else {
@@ -164,7 +185,16 @@ impl Inventory {
             } else {
                 slow_cpu_rpm.min(UNKNOWN_SLOW_RPM)
             },
+            balanced,
         })
+    }
+}
+
+/// Reads again after a passing Windows error, which must not hide an item until the next start.
+fn insist(source: &mut dyn Source, query: Query, argument: u8) -> Result<u32, ReadError> {
+    match read_raw(source, query, argument) {
+        Err(ReadError::System(_)) => read_raw(source, query, argument),
+        result => result,
     }
 }
 

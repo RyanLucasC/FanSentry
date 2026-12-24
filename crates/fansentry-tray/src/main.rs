@@ -1,26 +1,29 @@
-//! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Never controls the fans.
+//! FanSentry in the tray: shows temperature and fan speed, warns, records the history and changes
+//! the mode when the person asks. It is the only process that commands the laptop.
 #![windows_subsystem = "windows"]
 
 mod extras;
 mod number;
 mod startup;
 mod text;
+mod watch;
 mod window;
 
-use fansentry_core::monitor::{self, Connect, Control, Snapshot};
-use fansentry_core::{tr, trf, History, Language, ReadError};
+use fansentry_core::monitor::{self, Connect, Control, Rules, Snapshot};
+use fansentry_core::{tr, trf, Language, ReadError};
 use fansentry_games::{
-    load_rules, power_mode, running_apps, save_rules, set_power_mode, PowerMode,
+    command_center_running, load_rules, power_mode, running_apps, save_rules, set_power_mode,
+    PowerMode,
 };
 use fansentry_lights::{LightThemes, OnBattery, Scene};
 use fansentry_sim::{Scenario, Simulator};
-use fansentry_ui::LightStatus;
+use fansentry_ui::{LightStatus, ModeLink};
 use fansentry_wmi::{
-    harden_process, load_heat_limit, load_language, load_light, load_light_battery,
-    load_light_control, load_light_status, load_light_themes, load_theme, load_tray_number,
-    load_unit, local_timestamp, model, name_in_use, save_heat_limit, save_language, save_light,
-    save_light_battery, save_light_control, save_light_themes, save_theme, save_tray_number,
-    save_unit, Laptop, TRAY_NAME,
+    harden_process, history_path, load_heat_limit, load_language, load_light, load_light_battery,
+    load_light_control, load_light_status, load_light_themes, load_rescue, load_theme,
+    load_tray_number, load_unit, local_timestamp, model, name_in_use, save_heat_limit,
+    save_language, save_light, save_light_battery, save_light_control, save_light_themes,
+    save_rescue, save_theme, save_tray_number, save_unit, Laptop, TRAY_NAME,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -28,6 +31,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -41,7 +45,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 fn main() -> ExitCode {
     harden_process();
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|a| a == watch::WATCH) {
+        return watch_tray(&arguments[1..]);
+    }
+    // Reopened by the watcher, which goes on watching it.
+    let watched = arguments.first().is_some_and(|a| a == watch::WATCHED);
+    if watched {
+        arguments.remove(0);
+    }
     let mut list: Vec<&str> = arguments.iter().map(String::as_str).collect();
     // `--lang` holds for this run only; otherwise the tray and the window follow the saved choice.
     let forced = match list.iter().position(|a| *a == "--lang") {
@@ -67,12 +79,22 @@ fn main() -> ExitCode {
     if compact {
         list.remove(0);
     }
+    // The process of the tray that opened this window.
+    if let (true, ["--tray", tray, ..]) = (window_only, &list[..]) {
+        match tray.parse() {
+            Ok(tray) => {
+                window::follow_tray(tray);
+                list.drain(..2);
+            }
+            Err(_) => list = vec!["--help"],
+        }
+    }
     let name = list.get(1).map(|n| n.to_string());
     let simulate = match list[..] {
         [] => None,
         ["--simulate", name] if Scenario::by_name(name).is_some() => Scenario::by_name(name),
         _ => {
-            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model]"));
+            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]"));
             return ExitCode::from(2);
         }
     };
@@ -84,9 +106,28 @@ fn main() -> ExitCode {
     };
     // Check before asking for administrator rights, so as not to ask for nothing.
     if !window_only && name_in_use(single) {
-        message(already_open());
+        if !watched {
+            message(already_open());
+        }
         return ExitCode::SUCCESS;
     }
+
+    // Before anything slow, so that nobody swaps the file meanwhile.
+    let locked = if window_only {
+        None
+    } else {
+        match lock_program() {
+            Ok(p) => Some(p),
+            Err(e) => {
+                message(&trf!(
+                    "Could not protect the program file: {e}",
+                    "Não consegui proteger o arquivo do programa: {e}",
+                    "No se pudo proteger el archivo del programa: {e}"
+                ));
+                return ExitCode::FAILURE;
+            }
+        }
+    };
 
     // Without administrator rights there is no reading: ask Windows and continue in the new process.
     let laptop = match simulate {
@@ -115,12 +156,12 @@ fn main() -> ExitCode {
         }
     };
     // Made-up numbers do not go into the real history.
-    let path = simulate.is_none().then(History::default_path).flatten();
-    if window_only {
+    let path = simulate.is_none().then(history_path).flatten();
+    let Some((program, _lock)) = locked else {
         let simulated = simulate.is_some();
         let fixed = forced.is_some() || simulated;
         return open_window(connect, path, simulated, fixed, compact);
-    }
+    };
 
     // SAFETY: plain calls; the mutex handle stays open until the process ends.
     let duplicate = unsafe {
@@ -132,29 +173,42 @@ fn main() -> ExitCode {
         message(already_open());
         return ExitCode::SUCCESS;
     }
-    let (program, _lock) = match lock_program() {
-        Ok(p) => p,
-        Err(e) => {
-            message(&trf!(
-                "Could not protect the program file: {e}",
-                "Não consegui proteger o arquivo do programa: {e}",
-                "No se pudo proteger el archivo del programa: {e}"
-            ));
-            return ExitCode::FAILURE;
-        }
-    };
+    if !watched {
+        watch::start(&program, &arguments);
+    }
 
     let snapshot = Arc::new(Mutex::new(Snapshot::initial()));
     let (controls, queue) = mpsc::channel::<Control>();
     let shared = Arc::clone(&snapshot);
-    let result = window::run(program, name, forced, snapshot, controls, move |window| {
-        thread::spawn(move || {
-            monitor::run(connect, path, local_timestamp, &[], queue, |new| {
+    let rules = match simulate {
+        Some(_) => Rules {
+            conflict: || false,
+            rescue: || false,
+        },
+        None => Rules {
+            conflict: command_center_running,
+            rescue: load_rescue,
+        },
+    };
+    let last = Arc::clone(&snapshot);
+    let mut reading = None;
+    let result = window::run(program, name, forced, snapshot, controls, |window| {
+        reading = Some(thread::spawn(move || {
+            monitor::run(connect, path, local_timestamp, &[], rules, queue, |new| {
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = new;
                 window::notify_snapshot(window);
             })
-        });
+        }));
     });
+    // Leaving in the middle of a change would leave the laptop between two modes.
+    let began = Instant::now();
+    while reading.as_ref().is_some_and(|t| !t.is_finished()) {
+        let limit = if window::is_switching(&last) { 10 } else { 1 };
+        if began.elapsed() >= Duration::from_secs(limit) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -185,11 +239,13 @@ fn open_window(
         save_theme: if fixed { |_| () } else { save_theme },
         save_heat_limit: if fixed { |_| () } else { save_heat_limit },
         save_tray_number: if fixed { |_| () } else { save_tray_number },
+        save_rescue: if simulated { |_| () } else { save_rescue },
     };
     let saved = fansentry_ui::Saved {
         theme: load_theme(),
         heat_limit: load_heat_limit(),
         tray_number: load_tray_number(),
+        rescue: load_rescue(),
         compact,
     };
     // A simulation changes neither the real light nor Windows.
@@ -247,6 +303,11 @@ fn open_window(
         saved,
         actions,
         extras,
+        // Made-up data must not reach the tray that commands the laptop.
+        modes: real.then_some(ModeLink {
+            request: window::request_mode,
+            status: window::mode_status,
+        }),
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -257,6 +318,27 @@ fn open_window(
             ));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Runs as the watcher: `arguments` are the number of the tray's process and the tray's own ones.
+fn watch_tray(arguments: &[String]) -> ExitCode {
+    let Some(tray) = arguments.first().and_then(|n| n.parse().ok()) else {
+        return ExitCode::from(2);
+    };
+    // Locked here too: when the tray ends, its own lock goes with it.
+    match lock_program() {
+        Ok((program, _lock)) => {
+            if watch::run(&program, tray, &arguments[1..]) {
+                message(tr(
+                    "FanSentry closed several times because of an error and is no longer watching the fans. Open it again.",
+                    "O FanSentry fechou várias vezes por causa de um erro e não está mais vigiando as ventoinhas. Abra de novo.",
+                    "FanSentry se cerró varias veces por un error y ya no vigila los ventiladores. Ábrelo de nuevo.",
+                ));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(_) => ExitCode::FAILURE,
     }
 }
 

@@ -4,8 +4,8 @@ use fansentry_core::{
 };
 use fansentry_sim::{Scenario, Simulator};
 use fansentry_wmi::{
-    harden_process, load_language, load_unit, local_timestamp, model, name_in_use, Laptop,
-    TRAY_NAME,
+    harden_process, history_path, load_language, load_unit, local_timestamp, model, name_in_use,
+    Laptop, TRAY_NAME,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,10 +24,10 @@ Options for record:
 
 For both commands:
   --simulate SCENARIO              uses a simulated laptop:
-                                   idle, load, g-mode, stuck, silent, faulty or other-model
+                                   idle, load, g-mode, stuck, silent, faulty, other-model or mode-fails
   --lang en|pt|es                  language (default: the one chosen in the window, or Windows')
 
-FanSentry only reads. It changes nothing on the laptop.";
+These commands only read. They change nothing on the laptop.";
 
 const HELP_PT: &str = "\
 Uso:
@@ -41,10 +41,10 @@ Opções de record:
 
 Nos dois comandos:
   --simulate CENARIO               usa um notebook simulado:
-                                   idle, load, g-mode, stuck, silent, faulty ou other-model
+                                   idle, load, g-mode, stuck, silent, faulty, other-model ou mode-fails
   --lang en|pt|es                  idioma (padrão: o escolhido na janela, ou o do Windows)
 
-O FanSentry só lê. Ele não muda nada no notebook.";
+Estes comandos só leem. Eles não mudam nada no notebook.";
 
 const HELP_ES: &str = "\
 Uso:
@@ -58,10 +58,10 @@ Opciones de record:
 
 En los dos comandos:
   --simulate ESCENARIO             usa un portátil simulado:
-                                   idle, load, g-mode, stuck, silent, faulty u other-model
+                                   idle, load, g-mode, stuck, silent, faulty, other-model o mode-fails
   --lang en|pt|es                  idioma (por defecto: el elegido en la ventana, o el de Windows)
 
-FanSentry solo lee. No cambia nada en el portátil.";
+Estos comandos solo leen. No cambian nada en el portátil.";
 
 macro_rules! say {
     ($($t:tt)*) => { println!("{}", trf!($($t)*)) };
@@ -336,6 +336,14 @@ fn optional(absent: bool, text: String) -> String {
 fn record(o: &Options) -> Result<ExitCode, String> {
     let path = match &o.file {
         Some(c) => c.clone(),
+        None if o.simulate.is_some() => {
+            return Err(tr(
+                "A simulation does not go into the real history. Choose a file with --file",
+                "Uma simulação não entra no histórico real. Escolha um arquivo com --file",
+                "Una simulación no se guarda en el historial real. Elige un archivo con --file",
+            )
+            .into())
+        }
         // Two programs moving the same file to the previous one would lose rows.
         None if name_in_use(TRAY_NAME) => {
             return Err(tr(
@@ -345,10 +353,10 @@ fn record(o: &Options) -> Result<ExitCode, String> {
             )
             .into())
         }
-        None => History::default_path().ok_or(tr(
-            "LOCALAPPDATA folder not found",
-            "não achei a pasta LOCALAPPDATA",
-            "no encontré la carpeta LOCALAPPDATA",
+        None => history_path().ok_or(tr(
+            "user folder not found",
+            "não achei a pasta do usuário",
+            "no encontré la carpeta del usuario",
         ))?,
     };
     let (mut source, inventory) = open(o)?;
