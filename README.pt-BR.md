@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Monitor leve de temperatura e ventoinhas para notebooks Dell G e Alienware.</p>
+<p align="center">Uma alternativa leve ao Alienware Command Center para acompanhar temperatura e ventoinhas em notebooks Dell G e Alienware.</p>
 
 <p align="center">
   <a href="https://github.com/RyanLucasC/FanSentry/releases/latest"><b>Baixar para Windows</b></a>
@@ -16,18 +16,20 @@
   <a href="https://github.com/RyanLucasC/FanSentry/actions/workflows/ci.yml"><img src="https://github.com/RyanLucasC/FanSentry/actions/workflows/ci.yml/badge.svg" alt="Resultado dos testes"></a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/comparison-pt-dark.svg">
+    <img src="docs/brand/comparison-pt-light.svg" alt="O FanSentry usa 4 MB de memória em segundo plano e 16 MB em disco. O Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco." width="800">
+  </picture>
+</p>
+
 ![Janela do FanSentry com dados simulados](docs/screenshots/window-pt.png)
 
 ## Por que existe
 
 O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz muita coisa. Para quem só quer acompanhar temperatura e ventoinhas, ele é pesado. O FanSentry faz essa parte sem atrapalhar.
 
-| Em segundo plano | FanSentry | Alienware Command Center |
-|---|---|---|
-| Memória | **4 MB** | pelo menos 340 MB |
-| Espaço em disco | **16 MB** | 1,1 GB |
-
-Medido em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry ficou em 4 MB e o Command Center variou de 343 a 956 MB. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também controla as ventoinhas e os perfis térmicos.
+**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry ficou em 4 MB e o Command Center variou de 343 a 956 MB. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também controla as ventoinhas e os perfis térmicos.
 
 ## O que faz
 

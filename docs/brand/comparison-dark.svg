@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 246" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif">
+<g transform="translate(0 0)">
+<rect width="392" height="246" rx="16" fill="#1c1d1f"/>
+<text x="32" y="42" font-size="17" fill="#9198a1">Memory in the background</text>
+<text x="32" y="102" font-size="52" font-weight="600" fill="#f4f4f2">4 MB</text>
+<text x="360" y="102" font-size="17" font-weight="600" text-anchor="end" fill="#f4f4f2">FanSentry</text>
+<rect x="32" y="120" width="3.9" height="10" rx="1.5" fill="#e9b44c"/>
+<text x="32" y="194" font-size="19" fill="#f4f4f2">at least 340 MB</text>
+<text x="32" y="168" font-size="15" fill="#9198a1">Alienware Command Center</text>
+<rect x="32" y="208" width="328" height="10" rx="1.5" fill="#5b6068"/>
+</g>
+<g transform="translate(408 0)">
+<rect width="392" height="246" rx="16" fill="#1c1d1f"/>
+<text x="32" y="42" font-size="17" fill="#9198a1">Disk space</text>
+<text x="32" y="102" font-size="52" font-weight="600" fill="#f4f4f2">16 MB</text>
+<text x="360" y="102" font-size="17" font-weight="600" text-anchor="end" fill="#f4f4f2">FanSentry</text>
+<rect x="32" y="120" width="4.7" height="10" rx="1.5" fill="#e9b44c"/>
+<text x="32" y="194" font-size="19" fill="#f4f4f2">1.1 GB</text>
+<text x="32" y="168" font-size="15" fill="#9198a1">Alienware Command Center</text>
+<rect x="32" y="208" width="328" height="10" rx="1.5" fill="#5b6068"/>
+</g>
+</svg>

@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Lightweight temperature and fan monitor for Dell G and Alienware laptops.</p>
+<p align="center">A lightweight alternative to Alienware Command Center for watching temperature and fans on Dell G and Alienware laptops.</p>
 
 <p align="center">
   <a href="https://github.com/RyanLucasC/FanSentry/releases/latest"><b>Download for Windows</b></a>
@@ -16,18 +16,20 @@
   <a href="https://github.com/RyanLucasC/FanSentry/actions/workflows/ci.yml"><img src="https://github.com/RyanLucasC/FanSentry/actions/workflows/ci.yml/badge.svg" alt="Test results"></a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/comparison-dark.svg">
+    <img src="docs/brand/comparison-light.svg" alt="FanSentry uses 4 MB of memory in the background and 16 MB on disk. Alienware Command Center uses at least 340 MB of memory and 1.1 GB on disk." width="800">
+  </picture>
+</p>
+
 ![FanSentry window with simulated data](docs/screenshots/window.png)
 
 ## Why it exists
 
 Dell's official program for these laptops, Alienware Command Center, does a lot. For someone who only wants to follow temperature and fans, it is heavy. FanSentry does that part and stays out of the way.
 
-| In the background | FanSentry | Alienware Command Center |
-|---|---|---|
-| Memory | **4 MB** | at least 340 MB |
-| Disk space | **16 MB** | 1.1 GB |
-
-Measured on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry stayed at 4 MB and Command Center went from 343 to 956 MB. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also controls the fans and thermal profiles.
+**How the numbers were measured:** on a Dell G15 5515 on December 24, 2026, without counting the window of either program. Memory is the private memory of the background processes over 6 minutes, with both programs running: FanSentry stayed at 4 MB and Command Center went from 343 to 956 MB. Disk space leaves out the installers that Command Center keeps. The comparison is about weight, not features: Command Center also controls the fans and thermal profiles.
 
 ## What it does
 
