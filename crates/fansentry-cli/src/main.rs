@@ -81,8 +81,8 @@ struct Options {
 
 /// `Ok(None)` means show the help.
 fn parse_args(arguments: &[String]) -> Result<Option<Options>, String> {
-    let mut itens = arguments.iter();
-    let record = match itens.next().map(String::as_str) {
+    let mut items = arguments.iter();
+    let record = match items.next().map(String::as_str) {
         Some("status") => false,
         Some("record") => true,
         None | Some("help" | "--help" | "-h") => return Ok(None),
@@ -101,7 +101,7 @@ fn parse_args(arguments: &[String]) -> Result<Option<Options>, String> {
         run_for: None,
         file: None,
     };
-    while let Some(option) = itens.next() {
+    while let Some(option) = items.next() {
         let record_only = ["--interval", "--for", "--file"].contains(&option.as_str());
         if !["--simulate", "--lang"].contains(&option.as_str()) && !(record_only && record) {
             return Err(trf!(
@@ -110,7 +110,7 @@ fn parse_args(arguments: &[String]) -> Result<Option<Options>, String> {
                 "opción desconocida en este comando: {option}"
             ));
         }
-        let value = itens.next().ok_or_else(|| {
+        let value = items.next().ok_or_else(|| {
             trf!(
                 "missing value for {option}",
                 "faltou o valor de {option}",
@@ -424,8 +424,8 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<Option<Options>, String> {
-        let itens: Vec<String> = text.split_whitespace().map(String::from).collect();
-        parse_args(&itens)
+        let items: Vec<String> = text.split_whitespace().map(String::from).collect();
+        parse_args(&items)
     }
 
     #[test]

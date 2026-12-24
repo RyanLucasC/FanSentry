@@ -1,5 +1,6 @@
 //! The Lights and Games pages. The window only shows and saves the choices: the tray applies them.
 
+use crate::settings::position;
 use crate::ui::{GameRow, MainWindow};
 use fansentry_core::tr;
 use fansentry_games::{GameRule, PowerMode, Rules, RunningApp};
@@ -92,20 +93,42 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
         window.set_zones_now(ModelRc::from(Rc::clone(&p.zones_now)));
         window.set_games(ModelRc::from(Rc::clone(&p.games)));
         window.set_lights_on(p.extras.light_control);
-        window.set_lights_battery(crate::position(&OnBattery::ALL, &p.extras.on_battery));
+        window.set_lights_battery(position(&OnBattery::ALL, &p.extras.on_battery));
         show_scene(window, &p.extras.scene);
         show_themes(window, &p.extras.themes);
         window.set_power(-1);
     }
     window.on_color_name(|c| from_slint(c).to_string().into());
 
-    let share = || (Rc::clone(&pages), window.as_weak());
-    window.on_lights_toggled({
-        let (pages, weak) = share();
-        move || {
-            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
-                return;
-            };
+    let link = Link {
+        pages: Rc::clone(&pages),
+        window: window.as_weak(),
+    };
+    connect_lights(window, &link);
+    connect_games(window, &link);
+    pages
+}
+
+/// What a click needs: the choices and the window that shows them.
+#[derive(Clone)]
+struct Link {
+    pages: Shared,
+    window: slint::Weak<MainWindow>,
+}
+
+impl Link {
+    fn with<T: Default>(&self, run: impl FnOnce(&mut Pages, &MainWindow) -> T) -> T {
+        self.window
+            .upgrade()
+            .map(|window| run(&mut self.pages.borrow_mut(), &window))
+            .unwrap_or_default()
+    }
+}
+
+fn connect_lights(window: &MainWindow, link: &Link) {
+    let l = link.clone();
+    window.on_lights_toggled(move || {
+        l.with(|p, window| {
             p.save();
             let on = !p.extras.light_control;
             p.extras.light_control = on;
@@ -113,167 +136,112 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
             (p.extras.save_scene)(&p.extras.scene);
             (p.extras.save_light_control)(on);
             window.set_lights_on(on);
-        }
+        });
     });
-    window.on_lights_effect_clicked({
-        let (pages, weak) = share();
-        move |i| {
-            let (Some(&effect), Some(window)) = (Effect::ALL.get(i as usize), weak.upgrade())
-            else {
-                return;
-            };
-            pages.borrow_mut().change(|scene| scene.effect = effect);
-            window.set_lights_effect(i);
-        }
-    });
-    window.on_lights_speed_clicked({
-        let (pages, weak) = share();
-        move |i| {
-            let (Some(&speed), Some(window)) = (Speed::ALL.get(i as usize), weak.upgrade()) else {
-                return;
-            };
-            pages.borrow_mut().change(|scene| scene.speed = speed);
-            window.set_lights_speed(i);
-        }
-    });
-    window.on_lights_lit_clicked({
-        let (pages, weak) = share();
-        move || {
-            let mut p = pages.borrow_mut();
+    let l = link.clone();
+    window.on_lights_lit_clicked(move || {
+        l.with(|p, window| {
             p.change(|scene| scene.on = !scene.on);
-            if let Some(window) = weak.upgrade() {
-                window.set_lights_lit(p.extras.scene.on);
+            window.set_lights_lit(p.extras.scene.on);
+        });
+    });
+    let l = link.clone();
+    window.on_lights_effect_clicked(move |i| {
+        l.with(|p, window| {
+            if let Some(&effect) = Effect::ALL.get(i as usize) {
+                p.change(|scene| scene.effect = effect);
+                window.set_lights_effect(i);
             }
-        }
+        });
     });
-    window.on_lights_battery_clicked({
-        let (pages, weak) = share();
-        move |i| {
-            let (Some(&choice), Some(window)) = (OnBattery::ALL.get(i as usize), weak.upgrade())
-            else {
-                return;
-            };
-            (pages.borrow().extras.save_on_battery)(choice);
-            window.set_lights_battery(i);
-        }
-    });
-    window.on_theme_saved({
-        let (pages, weak) = share();
-        move |name| {
-            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
-                return false;
-            };
-            // Someone saving a theme wants its colors, not the light being off for now.
-            let scene = Scene {
-                on: true,
-                ..p.extras.scene.clone()
-            };
-            let name = if name.trim().is_empty() {
-                let used = |n: &String| p.extras.themes.0.iter().any(|t| t.name == *n);
-                (1..=MAX_THEMES)
-                    .map(|i| format!("{} {i}", tr("Theme", "Tema", "Tema")))
-                    .find(|n| !used(n))
-                    .unwrap_or_default()
-            } else {
-                name.to_string()
-            };
-            let saved = p.extras.themes.save(&name, &scene);
-            if saved {
-                (p.extras.save_themes)(&p.extras.themes);
-                show_themes(&window, &p.extras.themes);
+    let l = link.clone();
+    window.on_lights_speed_clicked(move |i| {
+        l.with(|p, window| {
+            if let Some(&speed) = Speed::ALL.get(i as usize) {
+                p.change(|scene| scene.speed = speed);
+                window.set_lights_speed(i);
             }
-            saved
+        });
+    });
+    let l = link.clone();
+    window.on_lights_brightness_moved(move |value| {
+        l.with(|p, window| {
+            let percent = (value * 100.0).round().clamp(0.0, 100.0) as u8;
+            p.change(|scene| scene.brightness = percent);
+            window.set_lights_brightness(f32::from(percent) / 100.0);
+        });
+    });
+    let l = link.clone();
+    window.on_lights_battery_clicked(move |i| {
+        l.with(|p, window| {
+            if let Some(&choice) = OnBattery::ALL.get(i as usize) {
+                (p.extras.save_on_battery)(choice);
+                window.set_lights_battery(i);
+            }
+        });
+    });
+    let l = link.clone();
+    window.on_zone_painted(move |zone, color| {
+        l.with(|p, window| p.paint(window, zone, from_slint(color)));
+    });
+    let l = link.clone();
+    window.on_zone_typed(move |zone, text| {
+        let digits = text.trim().trim_start_matches('#');
+        if let Some(color) = Color::from_hex(&format!("#{digits}")) {
+            l.with(|p, window| p.paint(window, zone, color));
         }
     });
-    window.on_theme_picked({
-        let (pages, weak) = share();
-        move |i| {
-            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
-                return;
-            };
+    let l = link.clone();
+    window.on_theme_saved(move |name| l.with(|p, window| p.save_theme(window, &name)));
+    let l = link.clone();
+    window.on_theme_picked(move |i| {
+        l.with(|p, window| {
             let Some(theme) = p.extras.themes.0.get(i as usize).cloned() else {
                 return;
             };
             for (zone, color) in theme.scene.colors.into_iter().enumerate() {
                 p.zones.set_row_data(zone, to_slint(color));
             }
-            show_scene(&window, &theme.scene);
+            show_scene(window, &theme.scene);
             p.change(|scene| *scene = theme.scene);
-        }
+        });
     });
-    window.on_theme_removed({
-        let (pages, weak) = share();
-        move |i| {
-            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
-                return;
-            };
+    let l = link.clone();
+    window.on_theme_removed(move |i| {
+        l.with(|p, window| {
             if (i as usize) < p.extras.themes.0.len() {
                 p.extras.themes.0.remove(i as usize);
                 (p.extras.save_themes)(&p.extras.themes);
-                show_themes(&window, &p.extras.themes);
+                show_themes(window, &p.extras.themes);
             }
-        }
+        });
     });
-    window.on_lights_brightness_moved({
-        let (pages, weak) = share();
-        move |value| {
-            let percent = (value * 100.0).round().clamp(0.0, 100.0) as u8;
-            pages
-                .borrow_mut()
-                .change(|scene| scene.brightness = percent);
-            if let Some(window) = weak.upgrade() {
-                window.set_lights_brightness(f32::from(percent) / 100.0);
-            }
-        }
-    });
-    window.on_zone_painted({
-        let (pages, weak) = share();
-        move |zone, color| {
-            if let Some(window) = weak.upgrade() {
-                pages.borrow_mut().paint(&window, zone, from_slint(color));
-            }
-        }
-    });
-    window.on_zone_typed({
-        let (pages, weak) = share();
-        move |zone, text| {
-            let digits = text.trim().trim_start_matches('#');
-            let color = Color::from_hex(&format!("#{digits}"));
-            if let (Some(color), Some(window)) = (color, weak.upgrade()) {
-                pages.borrow_mut().paint(&window, zone, color);
-            }
-        }
-    });
+}
 
-    window.on_power_clicked({
-        let (pages, weak) = share();
-        move |i| {
-            let (Some(&mode), Some(window)) = (PowerMode::ALL.get(i as usize), weak.upgrade())
-            else {
-                return;
-            };
-            if (pages.borrow().extras.set_power)(mode) {
-                window.set_power(i);
+fn connect_games(window: &MainWindow, link: &Link) {
+    let l = link.clone();
+    window.on_power_clicked(move |i| {
+        l.with(|p, window| {
+            if let Some(&mode) = PowerMode::ALL.get(i as usize) {
+                if (p.extras.set_power)(mode) {
+                    window.set_power(i);
+                }
             }
-        }
+        });
     });
-    window.on_programs_wanted({
-        let (pages, weak) = share();
-        move || {
-            let (mut p, Some(window)) = (pages.borrow_mut(), weak.upgrade()) else {
-                return;
-            };
+    let l = link.clone();
+    window.on_programs_wanted(move || {
+        l.with(|p, window| {
             let mut found = (p.extras.programs)();
             found.retain(|app| p.extras.rules.find(&app.program).is_none());
             let names: Vec<SharedString> = found.iter().map(|a| (&a.name).into()).collect();
             window.set_open_programs(ModelRc::new(VecModel::from(names)));
             p.found = found;
-        }
+        });
     });
-    window.on_game_added({
-        let (pages, _) = share();
-        move |i| {
-            let mut p = pages.borrow_mut();
+    let l = link.clone();
+    window.on_game_added(move |i| {
+        l.with(|p, _| {
             let Some(app) = p.found.get(i as usize).cloned() else {
                 return;
             };
@@ -286,49 +254,36 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
                     scene: None,
                 });
             });
-        }
+        });
     });
-    window.on_game_removed({
-        let (pages, _) = share();
-        move |i| {
-            pages.borrow_mut().edit(|rules| {
+    let l = link.clone();
+    window.on_game_removed(move |i| {
+        l.with(|p, _| {
+            p.edit(|rules| {
                 if (i as usize) < rules.0.len() {
                     rules.0.remove(i as usize);
                 }
             });
-        }
+        });
     });
-    window.on_game_compact_clicked({
-        let (pages, _) = share();
-        move |i| {
-            pages
-                .borrow_mut()
-                .edit_game(i, |game| game.compact = !game.compact)
-        }
+    let l = link.clone();
+    window.on_game_compact_clicked(move |i| {
+        l.with(|p, _| p.edit_game(i, |game| game.compact = !game.compact));
     });
-    window.on_game_power_clicked({
-        let (pages, _) = share();
-        move |i, power| {
-            // Position 0 is "keep".
-            let mode = (power as usize).checked_sub(1);
-            let mode = mode.and_then(|m| PowerMode::ALL.get(m).copied());
-            pages.borrow_mut().edit_game(i, |game| game.power = mode);
-        }
+    let l = link.clone();
+    window.on_game_power_clicked(move |i, power| {
+        // Position 0 is "keep".
+        let mode = (power as usize).checked_sub(1);
+        let mode = mode.and_then(|m| PowerMode::ALL.get(m).copied());
+        l.with(|p, _| p.edit_game(i, |game| game.power = mode));
     });
-    window.on_game_light_clicked({
-        let (pages, _) = share();
-        move |i, light| {
-            let mut p = pages.borrow_mut();
-            // The colors, even if the light is off for now.
-            let scene = Scene {
-                on: true,
-                ..p.extras.scene.clone()
-            };
-            let scene = (light == 1).then(|| scene.to_text());
+    let l = link.clone();
+    window.on_game_light_clicked(move |i, light| {
+        l.with(|p, _| {
+            let scene = (light == 1).then(|| p.lit_scene().to_text());
             p.edit_game(i, |game| game.scene = scene);
-        }
+        });
     });
-    pages
 }
 
 impl Pages {
@@ -355,7 +310,7 @@ impl Pages {
         if window.get_games_open() && old {
             self.power_at = Some(Instant::now());
             let mode = (self.extras.power)();
-            window.set_power(mode.map_or(-1, |m| crate::position(&PowerMode::ALL, &m)));
+            window.set_power(mode.map_or(-1, |m| position(&PowerMode::ALL, &m)));
         }
     }
 
@@ -363,6 +318,35 @@ impl Pages {
         if std::mem::take(&mut self.unsaved) {
             (self.extras.save_scene)(&self.extras.scene);
         }
+    }
+
+    /// The light as chosen, even if it is off for now: who saves it wants its colors.
+    fn lit_scene(&self) -> Scene {
+        Scene {
+            on: true,
+            ..self.extras.scene.clone()
+        }
+    }
+
+    /// Returns whether it was saved. A theme without a name gets one.
+    fn save_theme(&mut self, window: &MainWindow, name: &str) -> bool {
+        let scene = self.lit_scene();
+        let themes = &mut self.extras.themes;
+        let name = if name.trim().is_empty() {
+            let free = |n: &String| themes.0.iter().all(|t| t.name != *n);
+            (1..=MAX_THEMES)
+                .map(|i| format!("{} {i}", tr("Theme", "Tema", "Tema")))
+                .find(free)
+                .unwrap_or_default()
+        } else {
+            name.into()
+        };
+        let saved = themes.save(&name, &scene);
+        if saved {
+            (self.extras.save_themes)(themes);
+            show_themes(window, themes);
+        }
+        saved
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Scene)) {
@@ -412,8 +396,8 @@ impl Pages {
 
 fn show_scene(window: &MainWindow, scene: &Scene) {
     window.set_lights_lit(scene.on);
-    window.set_lights_effect(crate::position(&Effect::ALL, &scene.effect));
-    window.set_lights_speed(crate::position(&Speed::ALL, &scene.speed));
+    window.set_lights_effect(position(&Effect::ALL, &scene.effect));
+    window.set_lights_speed(position(&Speed::ALL, &scene.speed));
     window.set_lights_brightness(f32::from(scene.brightness) / 100.0);
     window.set_second(to_slint(scene.second));
 }
@@ -431,9 +415,7 @@ fn rows(rules: &Rules) -> Vec<GameRow> {
         .map(|game| GameRow {
             name: (&game.name).into(),
             compact: game.compact,
-            power: game
-                .power
-                .map_or(0, |m| 1 + crate::position(&PowerMode::ALL, &m)),
+            power: game.power.map_or(0, |m| 1 + position(&PowerMode::ALL, &m)),
             light: game.scene.is_some().into(),
         })
         .collect()
@@ -452,9 +434,9 @@ fn note(on: bool, status: LightStatus) -> &'static str {
             "FanSentry no conoce la luz del teclado de este portátil y no cambia nada.",
         ),
         LightStatus::Failed => tr(
-            "The keyboard did not accept the change. Turn this off and on to try again.",
-            "O teclado não aceitou a mudança. Desligue e ligue aqui para tentar de novo.",
-            "El teclado no aceptó el cambio. Desactívalo y actívalo para reintentar.",
+            "The keyboard did not accept the change. Choose Don't control and then On to try again.",
+            "O teclado não aceitou a mudança. Escolha Não controlar e depois Acesa para tentar de novo.",
+            "El teclado no aceptó el cambio. Elige No controlar y luego Encendida para reintentar.",
         ),
         LightStatus::Unknown | LightStatus::Working => tr(
             "Alienware Command Center may change the colors back while it is open.",

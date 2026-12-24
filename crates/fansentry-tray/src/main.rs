@@ -117,88 +117,9 @@ fn main() -> ExitCode {
     // Made-up numbers do not go into the real history.
     let path = simulate.is_none().then(History::default_path).flatten();
     if window_only {
-        let fixed = forced.is_some() || simulate.is_some();
-        let actions = fansentry_ui::Actions {
-            save_language: if fixed { |_| () } else { save_language },
-            save_unit: if fixed { |_| () } else { save_unit },
-            open_history: window::open_history,
-            open_releases: startup::open_releases,
-            set_startup: startup::set,
-            save_theme: if fixed { |_| () } else { save_theme },
-            save_heat_limit: if fixed { |_| () } else { save_heat_limit },
-            save_tray_number: if fixed { |_| () } else { save_tray_number },
-        };
-        let saved = fansentry_ui::Saved {
-            theme: load_theme(),
-            heat_limit: load_heat_limit(),
-            tray_number: load_tray_number(),
-            compact,
-        };
-        // A simulation changes neither the real light nor Windows.
-        let real = simulate.is_none();
-        let extras = fansentry_ui::Extras {
-            scene: load_light()
-                .and_then(|text| Scene::from_text(&text))
-                .unwrap_or_default(),
-            light_control: load_light_control(),
-            on_battery: OnBattery::from_name(&load_light_battery()),
-            themes: LightThemes::from_text(&load_light_themes()),
-            rules: load_rules(),
-            save_scene: if real {
-                |s| save_light(&s.to_text())
-            } else {
-                |_| ()
-            },
-            save_light_control: if real { save_light_control } else { |_| () },
-            save_on_battery: if real {
-                |choice| save_light_battery(choice.name())
-            } else {
-                |_| ()
-            },
-            save_themes: if real {
-                |themes| save_light_themes(&themes.to_text())
-            } else {
-                |_| ()
-            },
-            light_status: if real {
-                || LightStatus::from_name(&load_light_status())
-            } else {
-                || LightStatus::Working
-            },
-            save_rules: if real { save_rules } else { |_| true },
-            power: if real {
-                power_mode
-            } else {
-                || Some(PowerMode::Balanced)
-            },
-            set_power: if real { set_power_mode } else { |_| true },
-            programs: running_apps,
-        };
-        let (model, starts) = match simulate {
-            Some(_) => (None, fansentry_ui::Startup::Unavailable),
-            None => (model(), startup::state()),
-        };
-        return match fansentry_ui::open(
-            connect,
-            path,
-            local_timestamp,
-            simulate.is_some(),
-            model,
-            starts,
-            saved,
-            actions,
-            extras,
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                message(&trf!(
-                    "Could not open the window: {e}",
-                    "Não consegui abrir a janela: {e}",
-                    "No se pudo abrir la ventana: {e}"
-                ));
-                ExitCode::FAILURE
-            }
-        };
+        let simulated = simulate.is_some();
+        let fixed = forced.is_some() || simulated;
+        return open_window(connect, path, simulated, fixed, compact);
     }
 
     // SAFETY: plain calls; the mutex handle stays open until the process ends.
@@ -241,6 +162,98 @@ fn main() -> ExitCode {
                 "Could not create the tray icon: {e}",
                 "Não consegui criar o ícone na bandeja: {e}",
                 "No se pudo crear el icono en la bandeja: {e}"
+            ));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs as the window, and not as the tray. With `fixed`, the choices of this run are not saved.
+fn open_window(
+    connect: Connect,
+    path: Option<PathBuf>,
+    simulated: bool,
+    fixed: bool,
+    compact: bool,
+) -> ExitCode {
+    let actions = fansentry_ui::Actions {
+        save_language: if fixed { |_| () } else { save_language },
+        save_unit: if fixed { |_| () } else { save_unit },
+        open_history: window::open_history,
+        open_releases: startup::open_releases,
+        set_startup: startup::set,
+        save_theme: if fixed { |_| () } else { save_theme },
+        save_heat_limit: if fixed { |_| () } else { save_heat_limit },
+        save_tray_number: if fixed { |_| () } else { save_tray_number },
+    };
+    let saved = fansentry_ui::Saved {
+        theme: load_theme(),
+        heat_limit: load_heat_limit(),
+        tray_number: load_tray_number(),
+        compact,
+    };
+    // A simulation changes neither the real light nor Windows.
+    let real = !simulated;
+    let extras = fansentry_ui::Extras {
+        scene: load_light()
+            .and_then(|text| Scene::from_text(&text))
+            .unwrap_or_default(),
+        light_control: load_light_control(),
+        on_battery: OnBattery::from_name(&load_light_battery()),
+        themes: LightThemes::from_text(&load_light_themes()),
+        rules: load_rules(),
+        save_scene: if real {
+            |s| save_light(&s.to_text())
+        } else {
+            |_| ()
+        },
+        save_light_control: if real { save_light_control } else { |_| () },
+        save_on_battery: if real {
+            |choice| save_light_battery(choice.name())
+        } else {
+            |_| ()
+        },
+        save_themes: if real {
+            |themes| save_light_themes(&themes.to_text())
+        } else {
+            |_| ()
+        },
+        light_status: if real {
+            || LightStatus::from_name(&load_light_status())
+        } else {
+            || LightStatus::Working
+        },
+        save_rules: if real { save_rules } else { |_| true },
+        power: if real {
+            power_mode
+        } else {
+            || Some(PowerMode::Balanced)
+        },
+        set_power: if real { set_power_mode } else { |_| true },
+        programs: running_apps,
+    };
+    let (model, startup) = if simulated {
+        (None, fansentry_ui::Startup::Unavailable)
+    } else {
+        (model(), startup::state())
+    };
+    match fansentry_ui::open(fansentry_ui::Setup {
+        connect,
+        history: path,
+        timestamp: local_timestamp,
+        simulated,
+        model,
+        startup,
+        saved,
+        actions,
+        extras,
+    }) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            message(&trf!(
+                "Could not open the window: {e}",
+                "Não consegui abrir a janela: {e}",
+                "No se pudo abrir la ventana: {e}"
             ));
             ExitCode::FAILURE
         }

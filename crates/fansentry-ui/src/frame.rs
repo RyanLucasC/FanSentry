@@ -3,7 +3,7 @@
 use crate::ui::MainWindow;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::Cell;
-use windows::core::{w, BOOL};
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -52,22 +52,23 @@ pub fn style(dark: bool) {
     let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(dark.into())) };
 }
 
-/// Theme Windows uses for programs. Dark if it does not say.
-pub fn windows_is_dark() -> bool {
+/// One of the two Windows theme choices, `AppsUseLightTheme` or `SystemUsesLightTheme`. Dark if
+/// it does not say.
+pub fn uses_light_theme(choice: PCWSTR) -> bool {
     let (mut value, mut bytes) = (0u32, 4u32);
     // SAFETY: `bytes` states the real size of `value`.
     let r = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            w!("AppsUseLightTheme"),
+            choice,
             RRF_RT_REG_DWORD,
             None,
             Some((&raw mut value).cast()),
             Some(&mut bytes),
         )
     };
-    r != ERROR_SUCCESS || value == 0
+    r == ERROR_SUCCESS && value != 0
 }
 
 /// Moves the window when it shrinks, grows or is dragged. Each size remembers its place.

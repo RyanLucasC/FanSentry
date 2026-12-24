@@ -20,6 +20,8 @@
 
 ## O que faz
 
+> O download é a versão 0.3.0. Esta página também descreve a versão 0.4.0, que está no código e ainda não foi publicada: luzes do teclado, jogos, uso do PC, janela compacta e resumo de 24 horas.
+
 - Mostra a temperatura e a rotação do processador e da placa de vídeo.
 - Fica na bandeja do Windows. A janela só abre quando você clica no ícone.
 - Avisa quando algo precisa de atenção e fica quieto no resto do tempo.
