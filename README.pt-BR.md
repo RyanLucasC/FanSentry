@@ -74,7 +74,7 @@ Tem um deles? Rode isto em um PowerShell aberto como administrador e mande o res
 
 3. Aceite o pedido de administrador. O programa não tem assinatura digital, então o Windows pode mostrar "Editor desconhecido".
 
-O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar, faz um teste e deixa a bandeja aberta. O FanSentry não inicia sozinho com o Windows.
+O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar, faz um teste e deixa a bandeja aberta. O FanSentry não inicia sozinho com o Windows: desde a versão 0.4.0, você pode ligar isso em Configurações.
 
 Para conferir se o download saiu mesmo deste repositório, com o [GitHub CLI](https://cli.github.com):
 

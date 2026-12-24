@@ -1,6 +1,7 @@
 //! FanSentry in the tray: shows temperature and fan speed, warns and records the history. Read-only.
 #![windows_subsystem = "windows"]
 
+mod startup;
 mod text;
 mod window;
 
@@ -109,10 +110,12 @@ fn main() -> ExitCode {
             save_language: if fixed { |_| () } else { save_language },
             save_unit: if fixed { |_| () } else { save_unit },
             open_history: window::open_history,
+            open_releases: startup::open_releases,
+            set_startup: startup::set,
         };
-        let model = match simulate {
-            Some(_) => None,
-            None => model(),
+        let (model, starts) = match simulate {
+            Some(_) => (None, fansentry_ui::Startup::Unavailable),
+            None => (model(), startup::state()),
         };
         return match fansentry_ui::open(
             connect,
@@ -120,6 +123,7 @@ fn main() -> ExitCode {
             local_timestamp,
             simulate.is_some(),
             model,
+            starts,
             actions,
         ) {
             Ok(()) => ExitCode::SUCCESS,
