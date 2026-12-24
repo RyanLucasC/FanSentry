@@ -28,10 +28,11 @@
 - Guarda um histórico em CSV, que abre no Excel, com tamanho limitado.
 - Funciona em português, inglês e espanhol. Segue o idioma do Windows, e você pode trocar em Configurações.
 - Resume as últimas 24 horas: temperatura máxima, média e tempo em cada faixa.
+- Ocupa a tela inteira pelo botão do canto ou com F11.
 - Tem uma janela compacta que fica por cima, para jogos em janela ou sem borda.
 - Pode mostrar a temperatura no ícone da bandeja e deixar o número dourado quando o processador esquenta demais, sem notificação para atrapalhar o jogo.
 - Mostra quanto do processador, da placa de vídeo e da memória está em uso, também na janela compacta. Só lê isso com a janela aberta e não minimizada, e não guarda no histórico.
-- Colore o teclado do notebook por zonas, com roda de cores, doze cores prontas, valores RGB e brilho. **Experimental** e desligado de fábrica: só foi testado em simulação.
+- Colore o teclado do notebook por zonas, com roda de cores, doze cores prontas, valores RGB e brilho. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
 - Tem sete efeitos para o teclado: fixo, respiração, piscar, duas cores, ciclo de cores, arco-íris pelas zonas e calor do processador. São três velocidades, nunca mais rápidas que uma troca por segundo.
 - Apaga as luzes do teclado em um clique, diminui ou apaga na bateria e guarda até quatro temas com nome.
 - Troca a luz do teclado, o modo de energia do Windows e a janela compacta quando abre um jogo que você escolheu, e desfaz tudo depois.
@@ -136,7 +137,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Troca entre Balanced e G-Mode. Depois, curva de ventoinha. As luzes do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
+Troca entre Balanced e G-Mode. Depois, curva de ventoinha. Os efeitos de luz do teclado ainda precisam de um teste no notebook. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 

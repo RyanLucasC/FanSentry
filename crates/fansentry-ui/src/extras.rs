@@ -424,9 +424,9 @@ fn rows(rules: &Rules) -> Vec<GameRow> {
 fn note(on: bool, status: LightStatus) -> &'static str {
     match status {
         _ if !on => tr(
-            "Still being tested. Choose On to set the colors of the laptop keyboard.",
-            "Ainda em teste. Escolha Acesa para definir as cores do teclado do notebook.",
-            "Todavía en pruebas. Elige Encendida para definir los colores del teclado del portátil.",
+            "Choose On to set the colors of the laptop keyboard.",
+            "Escolha Acesa para definir as cores do teclado do notebook.",
+            "Elige Encendida para definir los colores del teclado del portátil.",
         ),
         LightStatus::NotFound => tr(
             "FanSentry does not know the keyboard light of this laptop, so it changes nothing.",
