@@ -139,10 +139,11 @@ component Degrees inherits HorizontalLayout {
         font-size: root.size;
         font-weight: 300;
     }
+    in property <string> unit;
     if root.value > 0: VerticalLayout {
         padding-top: root.size * 0.22;
         alignment: start;
-        Label { text: "°C"; color: Theme.muted; font-size: root.size * 0.36; }
+        Label { text: root.unit; color: Theme.muted; font-size: root.size * 0.36; }
     }
 }
 
@@ -165,7 +166,15 @@ export component MainWindow inherits Window {
     in property <string> chart;
     in property <bool> animated;
     in property <bool> shown: true;
+    in property <int> unit;
+    in property <[int]> scale: [100, 70, 40];
+    in property <string> model;
+    in property <bool> measured;
+    in property <bool> simulated;
     callback language-clicked(int);
+    callback unit-clicked(int);
+    callback history-clicked();
+    property <string> unit-symbol: unit == 1 ? "°F" : "°C";
     property <angle> spin;
     property <Page> page: Page.home;
     // The alert is on the home page: never leave it covered by another one.
@@ -264,7 +273,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Label { text: Lang.t("CPU", "Processador", "Procesador"); color: Theme.muted; horizontal-alignment: center; }
-                    Degrees { value: root.cpu-c; animated: root.animated; size: 60px; }
+                    Degrees { unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
                     Label { text: root.cpu-speed; color: Theme.muted; horizontal-alignment: center; }
                 }
             }
@@ -279,7 +288,7 @@ export component MainWindow inherits Window {
                         Label { text: Lang.t("Graphics card", "Placa de vídeo", "Tarjeta gráfica"); font-weight: 600; }
                         HorizontalLayout {
                             alignment: space-between;
-                            Degrees { value: root.gpu-c; animated: root.animated; size: 42px; }
+                            Degrees { unit: root.unit-symbol; value: root.gpu-c; animated: root.animated; size: 42px; }
                             Label { text: root.gpu-speed; color: Theme.muted; vertical-alignment: bottom; }
                         }
                     }
@@ -316,7 +325,7 @@ export component MainWindow inherits Window {
             accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
             Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
             // Scale from 40 to 100 degrees in 84 px. The line arrives in pixels, in 680 x 84.
-            for t[i] in [100, 70, 40]: Rectangle {
+            for t[i] in root.scale: Rectangle {
                 x: 20px;
                 y: 46px + i * 42px;
                 width: parent.width - 40px;
@@ -353,7 +362,10 @@ export component MainWindow inherits Window {
             padding-bottom: 14px;
             spacing: 10px;
             Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; height: 52px; vertical-alignment: center; }
+            HorizontalLayout {
+                spacing: 10px;
             Card {
+                horizontal-stretch: 1;
                 VerticalLayout {
                     padding: 20px;
                     spacing: 14px;
@@ -367,6 +379,54 @@ export component MainWindow inherits Window {
                             selected: Lang.id == i;
                             activated => { root.language-clicked(i); }
                         }
+                    }
+                }
+            }
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        Label { text: Lang.t("Temperature", "Temperatura", "Temperatura"); font-weight: 600; }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 10px;
+                            for name[i] in ["°C", "°F"]: Button {
+                                text: name;
+                                selected: root.unit == i;
+                                activated => { root.unit-clicked(i); }
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                HorizontalLayout {
+                    padding: 20px;
+                    spacing: 20px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Label { text: Lang.t("History", "Histórico", "Historial"); font-weight: 600; }
+                        Label { text: Lang.t("The tray records the readings in a file that opens in Excel.", "A bandeja grava as leituras em um arquivo que abre no Excel.", "La bandeja guarda las lecturas en un archivo que se abre en Excel."); color: Theme.muted; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); activated => { root.history-clicked(); } }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 4px;
+                    Label {
+                        text: root.simulated ? Lang.t("Simulated laptop", "Notebook simulado", "Portátil simulado") : root.model != "" ? root.model : Lang.t("Model not reported", "Modelo não informado", "Modelo no informado");
+                        font-weight: 600;
+                    }
+                    Label {
+                        text: root.simulated ? Lang.t("The numbers are made up.", "Os números são inventados.", "Los números son inventados.") : root.measured ? Lang.t("Tested on this model.", "Testado neste modelo.", "Probado en este modelo.") : Lang.t("Not tested on this model yet. Compare the numbers with Alienware Command Center.", "Ainda não testado neste modelo. Compare os números com o Alienware Command Center.", "Aún no probado en este modelo. Compara los números con Alienware Command Center.");
+                        color: Theme.muted;
                     }
                 }
             }

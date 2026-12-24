@@ -42,7 +42,7 @@ Restarting did not free the fans. Shutting down, unplugging the charger and hold
 | WMI | `windows` crate (Microsoft) | Direct access, without PowerShell |
 | Window | Slint 1.x | Native screens, no embedded browser, software rendering. Royalty-free license (requires crediting Slint in "About"); our code stays MIT |
 | Tray | `windows` crate, directly | No other dependency needed |
-| Settings | Windows registry, current user | A single value: the language |
+| Settings | Windows registry, current user | Two values: language and temperature unit |
 | History | Size-limited CSV | Opens in Excel, no database |
 | Tests | `cargo test` + simulated hardware | Tests failures without touching the laptop |
 | CI | GitHub Actions on Windows | Tests every change and builds the download |
@@ -119,6 +119,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Home screen in Slint, still read-only (simulator and laptop)
 - [x] Animations paused while the window is minimized (0 ms of CPU in 5 s)
 - [x] English, Brazilian Portuguese and Spanish, following Windows, with a choice in Settings
+- [x] Settings: language, °C or °F, history folder and detected model
 - [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
 
