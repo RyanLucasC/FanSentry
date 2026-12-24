@@ -46,7 +46,7 @@ FanSentry **never controls the fans**: it does not change fan speed, thermal pro
 1. **Study and plan.** The work started with how Windows reads Dell's sensors, what other programs do and which calls are safe. The result is the [plan](PLAN.md), with safety rules written before the code.
 2. **Simulation first.** A simulated laptop reproduces heat, a stuck fan and sensors that stop answering, so failures can be tested without risk.
 3. **Real laptop.** Sensors, keyboard zones and colors were then checked on the Dell G15 5515.
-4. **Automatic checks.** More than 130 tests run on GitHub Actions on every change. GitHub also builds each download and signs a proof of where it came from.
+4. **Automatic checks.** Tests run on GitHub Actions on every change. GitHub also builds each download and signs a proof of where it came from.
 
 It is written in Rust, with the window in [Slint](https://slint.dev), using Claude Code as a tool.
 
