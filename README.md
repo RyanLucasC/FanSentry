@@ -28,7 +28,10 @@
 - Sums up the last 24 hours: highest and average temperature, and time spent in each range.
 - Has a compact window that stays on top, for games in a window or borderless.
 - Can show the temperature in the tray icon and turn it gold when the CPU is too hot, with no notification to interrupt a game.
-- Colors the laptop keyboard by zone, with a color wheel, RGB values, brightness and four effects. **Experimental** and off by default: it was only tested in simulation.
+- Shows how much of the CPU, graphics card and memory is in use, also in the compact window. It is read only while the window is open and not minimized, and is not saved in the history.
+- Colors the laptop keyboard by zone, with a color wheel, twelve ready colors, RGB values and brightness. **Experimental** and off by default: it was only tested in simulation.
+- Has seven keyboard effects: fixed, breathing, blink, two colors, color cycle, rainbow across the zones and CPU heat. There are three speeds, never faster than one change per second.
+- Turns the keyboard lights off with one button, dims them or turns them off on battery, and saves up to four themes with a name.
 - Switches the keyboard light, the Windows power mode and the compact window when a game you chose opens, and puts them back afterwards.
 - Shows temperatures in °C or °F, in light or dark colors.
 
@@ -50,7 +53,7 @@ FanSentry does not replace the laptop's own heat protection. If it gets too hot,
 
 On the G15 5515, if the CPU stays at 85 °C or more with its fan below 3,000 RPM for 20 seconds, FanSentry shows an alert with what to do: save your work, shut down, unplug the charger and hold the power button for 30 seconds.
 
-On other models the limit is 40% of the maximum speed the laptop reports. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
+On other models the limit is 40% of the maximum speed the laptop reports. In quiet profiles it is 1,000 RPM. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
 
 This alert was tested in simulation, not with a fan that was really stuck. The graphics card fan is shown, but does not raise this alert yet. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
 
@@ -60,7 +63,9 @@ This alert was tested in simulation, not with a fan that was really stuck. The g
 
 FanSentry asks the laptop which fans, sensors and profiles it has, so it should also read other models with Dell's AWCC interface. The [Linux driver](https://docs.kernel.org/wmi/devices/alienware-wmi.html) for the same interface lists the Dell G15, G16, G3 and G5, and the Alienware m15, m16, m17, m18, x15, x16, x17, Area-51 and Aurora.
 
-**Only the G15 5515 was tested on real hardware.** The others were tested in simulation. Models with two CPU or GPU fans show the slowest one of each pair.
+**Only the G15 5515 was tested on real hardware.** The others were tested in simulation. Models with two CPU or GPU fans show the slowest one of each pair. If the laptop reports no graphics card items, the window says so.
+
+**Keyboard lights:** many Dell and Alienware models share the same USB controller (`187C:0550`), but with other zones. FanSentry reads the zones from the description that Alienware Command Center leaves in `ProgramData`, or knows the G15 5515 by name. If neither gives four known zones, it sends nothing and the page says so. Keyboards with a light for each key are not supported.
 
 Have one of them? Run this in a PowerShell window opened as administrator and send the result in a [model report](https://github.com/RyanLucasC/FanSentry/issues/new?template=model-report.yml):
 
@@ -103,7 +108,7 @@ The simulator runs on any Windows 11 PC, without administrator rights:
 .\fansentry-tray.exe --simulate load
 ```
 
-Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent` and `faulty`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
+Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent`, `faulty` and `other-model`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
 
 ## Use it in the terminal
 
@@ -129,7 +134,7 @@ Protections, known limits and sources are in [docs/SECURITY.md](docs/SECURITY.md
 
 ## What is next
 
-Switching between Balanced and G-Mode. After that, a fan curve and keyboard lights. Details are in the [plan](PLAN.md).
+Switching between Balanced and G-Mode. After that, a fan curve. The keyboard lights still need a test on the laptop. Details are in the [plan](PLAN.md).
 
 ## License
 

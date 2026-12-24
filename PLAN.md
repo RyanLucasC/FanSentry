@@ -87,7 +87,7 @@ Initial values, to be calibrated with the real history:
 - **Not stuck:** fan stopped while the laptop is cool.
 - **No reading** for several attempts also raises an alert.
 
-On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement.
+On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement. With two CPU fans, the smaller maximum counts. In Quiet, Cool, Low power and Custom the limit is 1,000 RPM, because those profiles slow the fan on purpose.
 
 For now it **only warns and records**. It fixes nothing.
 
@@ -145,11 +145,23 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 
 ### Stage 6: lights, games and extras
 - [x] Keyboard lights (`187C:0550`) by zone, off by default: color wheel, RGB, brightness and effects, in the simulator
+- [x] More for the keyboard, in the simulator: seven effects, three speeds (at most one change per second), twelve ready colors, button to turn the lights off, dim or off on battery, and up to four named themes
+- [x] Keyboard zones of other models, in the simulator: read from the description AWCC leaves in `ProgramData`, or the G15 5515 by name. Without four known zones, nothing is sent and the page says so. Per-key keyboards are not supported
+- [x] CPU, graphics card and memory usage, in the simulator: standard Windows counters, only while the window is open and not minimized. The tray does not measure it and the history does not keep it
+- [x] A laptop that reports no graphics card items says so in the window, in the simulator
 - [ ] First run on the laptop, with the maintainer watching: order of the zones, colors, flicker and conflict with AWCC (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
+- [ ] On the laptop: which zone ids the controller uses. Dell's description of the 5515 gives 8 to 11, not confirmed yet; `identify_zones` tries three sets
+- [ ] On the laptop: the new effects, lights on battery, and usage numbers compared with Task Manager. Zones of other models need reports from owners
 - [x] Per-game rules: light, Windows power mode and compact window, in the simulator
 - [ ] Per-game rules with a real game and the real power mode (it needs the Balanced power plan)
 - [x] Temperatures over the game: compact window that does not take the focus. It may not appear over exclusive full screen
 - [ ] G key
+
+Ideas from AWCC, set aside for now:
+- [ ] Time played and session summary
+- [ ] Keyboard shortcut for the compact window
+- [ ] Launch a game from FanSentry
+- [ ] FPS (needs a separate study)
 
 ### Publishing
 - [x] README with risks and tested models
@@ -174,7 +186,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 | Temperature and speed | Home screen, with history | 1 to 3 |
 | Thermal profiles and G-Mode | Three modes in one click: Balanced, G-Mode and Custom | 4 and 5 |
 | Fan curve | Editor with a safe minimum | 5 |
-| Lights (AlienFX) | Color per zone and brightness | 6 |
+| Lights (AlienFX) | Color per zone, brightness, effects and saved themes | 6 |
 | Library and per-game profiles | List of rules: game and mode | 6 |
 | In-game information (overlay) | Temperature and speed | 6 |
 | Power | Optional switch of the Windows power mode | 6 |

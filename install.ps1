@@ -65,7 +65,7 @@ public static IntPtr FindTray(uint pid){IntPtr a=IntPtr.Zero;EnumWindows((h,l)=>
     $csv = Join-Path $env:LOCALAPPDATA 'FanSentry\history.csv'
     $c = (Get-Content $csv -Tail 1 -Encoding UTF8) -split ';'
     $age = ((Get-Date) - [datetime]::ParseExact($c[0], 'yyyy-MM-dd HH:mm:ss', $null)).TotalSeconds
-    Write-Check 'history being recorded' (($age -lt 10) -and $c[1] -and $c[2] -and $c[3] -and $c[4]) ($c -join ';')
+    Write-Check 'history being recorded' (($age -lt 10) -and $c[1]) ($c -join ';')
     [void][F]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x202); Start-Sleep 7
     $j = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)")
     Write-Check 'window open' ($j.Count -eq 1)

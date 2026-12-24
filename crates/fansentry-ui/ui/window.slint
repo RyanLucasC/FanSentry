@@ -22,6 +22,12 @@ export component MainWindow inherits Window {
     in property <int> cpu-rpm: -1;
     in property <string> cpu-speed;
     in property <string> gpu-speed;
+    // This model reports neither temperature nor fan for the graphics card.
+    in property <bool> gpu-missing;
+    // How busy each part is, such as "34%". Empty when Windows does not say.
+    in property <string> cpu-use;
+    in property <string> gpu-use;
+    in property <string> memory-use;
     in property <[Dot]> dots;
     in property <[float]> bars;
     in property <string> chart;
@@ -74,6 +80,19 @@ export component MainWindow inherits Window {
     in property <bool> lights-on;
     in property <int> lights-effect;
     in property <float> lights-brightness: 1;
+    // Off without letting go of the keyboard.
+    in property <bool> lights-lit: true;
+    in property <int> lights-speed: 1;
+    in property <int> lights-battery;
+    in property <color> second;
+    in property <[string]> light-themes;
+    in property <bool> light-themes-full;
+    callback lights-lit-clicked();
+    callback lights-speed-clicked(int);
+    callback lights-battery-clicked(int);
+    callback theme-saved(string) -> bool;
+    callback theme-picked(int);
+    callback theme-removed(int);
     in property <[color]> zones;
     in property <[color]> zones-now;
     in property <string> lights-note;
@@ -82,7 +101,7 @@ export component MainWindow inherits Window {
     callback lights-toggled();
     callback lights-effect-clicked(int);
     callback lights-brightness-moved(float);
-    // Zone, or -1 for all of them.
+    // Zone, -1 for all of them, or 4 for the second color.
     callback zone-painted(int, color);
     callback zone-typed(int, string);
     pure callback color-name(color) -> string;
@@ -190,6 +209,20 @@ export component MainWindow inherits Window {
                 }
                 if root.detail != "": Label { text: root.detail; color: Theme.muted; overflow: elide; }
             }
+            if root.memory-use != "" && !root.stuck: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.card;
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 16px;
+                        spacing: 6px;
+                        Label { text: Lang.t("Memory", "Memória", "Memoria"); color: Theme.muted; vertical-alignment: center; }
+                        Label { text: root.memory-use; vertical-alignment: center; }
+                    }
+                }
+            }
             if root.profile != "": VerticalLayout {
                 alignment: center;
                 Rectangle {
@@ -249,6 +282,7 @@ export component MainWindow inherits Window {
                     Label { text: Lang.t("CPU", "Processador", "Procesador"); color: Theme.muted; horizontal-alignment: center; }
                     Degrees { tint: root.hot && !root.stuck ? Theme.gold : Theme.text; unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
                     Label { text: root.cpu-speed; color: Theme.muted; horizontal-alignment: center; }
+                    if root.cpu-use != "": Label { text: Lang.t("Usage ", "Uso ", "Uso ") + root.cpu-use; color: Theme.muted; horizontal-alignment: center; }
                 }
             }
             VerticalLayout {
@@ -264,8 +298,13 @@ export component MainWindow inherits Window {
                         Label { text: Lang.t("Graphics card", "Placa de vídeo", "Tarjeta gráfica"); font-weight: 600; }
                         HorizontalLayout {
                             alignment: space-between;
-                            Degrees { unit: root.unit-symbol; value: root.gpu-c; animated: root.animated; size: 42px; }
-                            Label { text: root.gpu-speed; color: Theme.muted; vertical-alignment: bottom; }
+                            if !root.gpu-missing: Degrees { unit: root.unit-symbol; value: root.gpu-c; animated: root.animated; size: 42px; }
+                            if root.gpu-missing: Label { text: Lang.t("This laptop does not\nreport its temperature", "Este notebook não\ninforma a temperatura", "Este portátil no\ninforma su temperatura"); color: Theme.muted; vertical-alignment: bottom; }
+                            VerticalLayout {
+                                alignment: end;
+                                if root.gpu-use != "": Label { text: Lang.t("Usage ", "Uso ", "Uso ") + root.gpu-use; color: Theme.muted; horizontal-alignment: right; }
+                                if root.gpu-speed != "": Label { text: root.gpu-speed; color: Theme.muted; horizontal-alignment: right; }
+                            }
                         }
                     }
                 }
@@ -398,6 +437,18 @@ export component MainWindow inherits Window {
         brightness: root.lights-brightness;
         zones: root.zones;
         zones-now: root.zones-now;
+        lit: root.lights-lit;
+        speed: root.lights-speed;
+        battery: root.lights-battery;
+        second: root.second;
+        themes: root.light-themes;
+        full: root.light-themes-full;
+        lit-clicked => { root.lights-lit-clicked(); }
+        speed-clicked(i) => { root.lights-speed-clicked(i); }
+        battery-clicked(i) => { root.lights-battery-clicked(i); }
+        theme-saved(name) => { root.theme-saved(name) }
+        theme-picked(i) => { root.theme-picked(i); }
+        theme-removed(i) => { root.theme-removed(i); }
         note: root.lights-note;
         wheel: root.wheel;
         back => { root.page = Page.home; }
@@ -690,7 +741,7 @@ export component MainWindow inherits Window {
             spacing: 18px;
             VerticalLayout {
                 alignment: center;
-                Label { text: "CPU"; color: Theme.muted; font-size: 11px; }
+                Label { text: root.cpu-use == "" ? "CPU" : "CPU " + root.cpu-use; color: Theme.muted; font-size: 11px; }
                 Label {
                     text: root.cpu-c > 0 ? root.cpu-c + " " + root.unit-symbol : "–";
                     font-size: 24px;
@@ -701,14 +752,15 @@ export component MainWindow inherits Window {
             }
             VerticalLayout {
                 alignment: center;
-                Label { text: "GPU"; color: Theme.muted; font-size: 11px; }
+                Label { text: root.gpu-use == "" ? "GPU" : "GPU " + root.gpu-use; color: Theme.muted; font-size: 11px; }
                 Label { text: root.gpu-c > 0 ? root.gpu-c + " " + root.unit-symbol : "–"; font-size: 24px; font-weight: 350; }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 Label { text: root.cpu-speed; color: Theme.muted; font-size: 12px; }
-                Label { text: root.gpu-speed; color: Theme.muted; font-size: 12px; }
+                if root.gpu-speed != "": Label { text: root.gpu-speed; color: Theme.muted; font-size: 12px; }
+                if root.memory-use != "": Label { text: Lang.t("Memory ", "Memória ", "Memoria ") + root.memory-use; color: Theme.muted; font-size: 12px; }
             }
             VerticalLayout {
                 alignment: center;

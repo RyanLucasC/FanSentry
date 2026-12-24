@@ -12,16 +12,19 @@ pub enum Scenario {
     Silent,
     /// The firmware returns numbers that make no sense.
     Faulty,
+    /// Another laptop: two CPU fans, no graphics card items, no G-Mode and newer profile codes.
+    OtherModel,
 }
 
 impl Scenario {
-    pub const ALL: [(&'static str, Scenario); 6] = [
+    pub const ALL: [(&'static str, Scenario); 7] = [
         ("idle", Scenario::Idle),
         ("load", Scenario::Load),
         ("g-mode", Scenario::GMode),
         ("stuck", Scenario::Stuck),
         ("silent", Scenario::Silent),
         ("faulty", Scenario::Faulty),
+        ("other-model", Scenario::OtherModel),
     ];
 
     pub fn by_name(name: &str) -> Option<Scenario> {
@@ -50,7 +53,10 @@ impl Simulator {
 
 impl Source for Simulator {
     fn model(&self) -> Option<String> {
-        Some("Dell G15 5515".into())
+        Some(match self.scenario {
+            Scenario::OtherModel => "Alienware x14".into(),
+            _ => "Dell G15 5515".into(),
+        })
     }
 
     fn query(&mut self, query: Query, argument: u8) -> Result<u32, ReadError> {
@@ -62,6 +68,20 @@ impl Source for Simulator {
             Scenario::GMode => (82, 68, 5_000, 4_700, 0xAB, 1),
             Scenario::Stuck => (91, 78, 2_800, 2_500, 0x97, 0),
             Scenario::Silent => return Err(ReadError::NoReply),
+            Scenario::OtherModel => {
+                return Ok(match (query, argument) {
+                    (Query::Description, _) => 0x01_00_01_02,
+                    (Query::Identifier, i) => *[0x32, 0x3B, 0x101, 0xA0]
+                        .get(i as usize)
+                        .unwrap_or(&u32::MAX),
+                    (Query::Temperature, 0x01) => 71,
+                    (Query::Speed, 0x32) => 3_300,
+                    (Query::Speed, 0x3B) => 3_100,
+                    (Query::MaxSpeed, 0x32 | 0x3B) => 5_600,
+                    (Query::CurrentProfile, _) => 0xA1,
+                    _ => u32::MAX,
+                })
+            }
             Scenario::Faulty => (0, 250, u32::MAX, 60_000, 0x97, 7),
         };
         let error = u32::MAX;

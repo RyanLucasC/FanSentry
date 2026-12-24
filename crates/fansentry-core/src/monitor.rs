@@ -96,7 +96,7 @@ pub fn run(
     let began = Instant::now();
     let mut detector = Detector::default();
     let base = past.first().map_or(Duration::ZERO, |(age, _)| *age);
-    let mut slow_rpm = None;
+    let mut laptop: Option<Inventory> = None;
     let mut opened: Option<(Box<dyn Source>, Inventory)> = None;
     let mut history = None;
     // Each attempt may leave a thread stuck inside Windows: the pause doubles, up to half an hour.
@@ -110,13 +110,13 @@ pub fn run(
             match new {
                 Ok(c) => {
                     // The limit depends on the model, so the past is only judged after connecting.
-                    if slow_rpm.is_none() {
-                        detector = Detector::for_slow_speed(c.1.slow_cpu_rpm);
+                    if laptop.is_none() {
+                        detector = Detector::for_laptop(&c.1);
                         for (age, reading) in past {
                             detector.observe(base.saturating_sub(*age), reading);
                         }
                     }
-                    slow_rpm = Some(c.1.slow_cpu_rpm);
+                    laptop = Some(c.1.clone());
                     opened = Some(c);
                     attempts = 0;
                 }
@@ -161,7 +161,9 @@ pub fn run(
                 Ok(Control::Suspend) => wait = MAX_SLEEP,
                 // Time asleep does not count as a stuck fan.
                 Ok(Control::Resume) => {
-                    detector = slow_rpm.map_or_else(Detector::default, Detector::for_slow_speed);
+                    detector = laptop
+                        .as_ref()
+                        .map_or_else(Detector::default, Detector::for_laptop);
                     next_try = Duration::ZERO;
                     wait = SETTLE;
                 }

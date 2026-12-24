@@ -217,7 +217,8 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 return LRESULT(1);
             }
             // An alert given while the screen was locked may have gone unnoticed.
-            WM_WTSSESSION_CHANGE if w.0 == UNLOCKED => {
+            // What the model never reports is said once.
+            WM_WTSSESSION_CHANGE if w.0 == UNLOCKED && !b.snapshot().reading.cpu_not_reported() => {
                 b.notified.set(State::Normal);
                 b.update(false);
             }

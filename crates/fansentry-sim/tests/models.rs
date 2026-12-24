@@ -78,7 +78,7 @@ fn read(m: &mut Machine) -> (Inventory, Reading) {
 }
 
 fn state_after_a_minute(i: &Inventory, r: &Reading) -> State {
-    let mut d = Detector::for_slow_speed(i.slow_cpu_rpm);
+    let mut d = Detector::for_laptop(i);
     d.observe(Duration::ZERO, r);
     d.observe(Duration::from_secs(60), r)
 }
@@ -154,6 +154,7 @@ fn laptop_without_gpu_items_still_works() {
     let (_, r) = read(&mut m);
     assert_eq!((r.cpu_c, r.gpu_c), (Some(88), None));
     assert_eq!((r.cpu_rpm, r.gpu_rpm), (Some(2_600), None));
+    assert!(r.no_gpu_sensor && r.no_gpu_fan && !r.cpu_not_reported());
     assert!(r.failures.is_empty());
 }
 
@@ -165,6 +166,7 @@ fn missing_cpu_items_are_reported() {
     let (_, r) = read(&mut m);
     assert_eq!((r.cpu_c, r.cpu_rpm), (None, None));
     assert_eq!(r.failures.len(), 2);
+    assert!(r.cpu_not_reported());
     assert!(r.failures.iter().all(|f| f.1 == ReadError::NotPresent));
 }
 
@@ -174,6 +176,42 @@ fn unknown_maximum_and_model_use_a_cautious_limit() {
     m.model = None;
     m.fans[0].2 = ERROR;
     assert_eq!(Inventory::discover(&mut m).unwrap().slow_cpu_rpm, 1_000);
+}
+
+#[test]
+fn slow_fan_in_a_quiet_profile_is_not_an_alert() {
+    for (profile, state) in [(0xA3, State::Normal), (0xA0, State::Stuck)] {
+        let mut m = two_fans();
+        (m.fans[0].1, m.profile) = (1_700, profile);
+        let (i, r) = read(&mut m);
+        assert_eq!(state_after_a_minute(&i, &r), state);
+    }
+    // A stopped fan is still an alert, and the measured model keeps its limit.
+    let mut m = two_fans();
+    (m.fans[0].1, m.profile) = (0, 0xA3);
+    let (i, r) = read(&mut m);
+    assert_eq!(state_after_a_minute(&i, &r), State::Stuck);
+    m = two_fans();
+    (m.model, m.profile) = (Some("Dell G15 5515"), 0x96);
+    let (i, r) = read(&mut m);
+    assert_eq!(state_after_a_minute(&i, &r), State::Stuck);
+}
+
+#[test]
+fn smaller_second_fan_has_its_own_maximum() {
+    let mut m = four_fans();
+    m.fans[2] = (0x3B, 1_500, 3_000);
+    let (i, r) = read(&mut m);
+    assert_eq!(i.slow_cpu_rpm, 1_200);
+    assert_eq!(state_after_a_minute(&i, &r), State::Normal);
+}
+
+#[test]
+fn both_error_codes_of_the_firmware_count() {
+    let mut m = four_fans();
+    m.g_mode = Ok(0xFFFF_FFFE);
+    let (i, r) = read(&mut m);
+    assert!(!i.has_g_mode && r.failures.is_empty());
 }
 
 #[test]

@@ -11,7 +11,8 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::BOOL;
@@ -21,6 +22,7 @@ mod day;
 mod extras;
 mod frame;
 pub mod icon;
+mod usage;
 mod wheel;
 use day::{Day, DAY, RANGES};
 pub use extras::{Extras, LightStatus};
@@ -233,6 +235,10 @@ pub fn open(
             }
         }
     });
+    let visible = Arc::new(AtomicBool::new(true));
+    let (output, usages) = mpsc::channel();
+    usage::watch(simulated, Arc::clone(&visible), output);
+    let mut usage = usage::Usage::default();
     let mut shown = Snapshot::initial();
     let last = Rc::clone(&pages);
     let mut styled = None;
@@ -256,10 +262,17 @@ pub fn open(
                 frame::style(look.0);
                 styled = Some(look);
             }
-            window.set_shown(!window.window().is_minimized());
+            let on_screen = !window.window().is_minimized();
+            window.set_shown(on_screen);
+            visible.store(on_screen, Ordering::Relaxed);
+            if let Some(new) = usages.try_iter().last() {
+                usage = new;
+                show_usage(&window, &usage);
+            }
             pages.borrow_mut().tick(&window, shown.reading.cpu_c);
             if switched.take() {
                 show(&window, &shown, &series.borrow());
+                show_usage(&window, &usage);
             }
             if let Some(r) = watchdog.check(Instant::now()) {
                 show(&window, &r, &series.borrow());
@@ -314,7 +327,12 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
     window.set_gpu_c(l.gpu_c.map_or(0, |c| unit.convert(c).into()));
     window.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
     window.set_cpu_speed(speed(l.cpu_rpm).into());
-    window.set_gpu_speed(speed(l.gpu_rpm).into());
+    window.set_gpu_missing(l.no_gpu_sensor);
+    window.set_gpu_speed(if l.no_gpu_fan {
+        SharedString::default()
+    } else {
+        speed(l.gpu_rpm).into()
+    });
     window.set_chart(series.line(window.get_period()).into());
     show_summary(window, series);
     let limits = HEAT_LIMITS.map(|l| match l {
@@ -324,8 +342,16 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
     window.set_heat_options(ModelRc::new(VecModel::from(limits.to_vec())));
     // The same rows, so that the bars grow instead of being replaced.
     let (bars, rows) = (series.recent.bars(), window.get_bars());
+    // Some models have faster fans.
+    let top = bars
+        .iter()
+        .flatten()
+        .max()
+        .copied()
+        .map_or(SPEED_TOP, f32::from);
+    let top = top.max(SPEED_TOP);
     for (i, rpm) in bars.iter().enumerate() {
-        rows.set_row_data(i, rpm.map_or(0.0, bar_height));
+        rows.set_row_data(i, rpm.map_or(0.0, |v| bar_height(v, top)));
     }
     let notes: Vec<SharedString> = bars
         .iter()
@@ -336,6 +362,14 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
         })
         .collect();
     window.set_bar_notes(ModelRc::new(VecModel::from(notes)));
+}
+
+fn show_usage(window: &MainWindow, usage: &usage::Usage) {
+    let percent =
+        |value: Option<u8>| SharedString::from(value.map(|v| format!("{v}%")).unwrap_or_default());
+    window.set_cpu_use(percent(usage.cpu));
+    window.set_gpu_use(percent(usage.gpu));
+    window.set_memory_use(percent(usage.memory));
 }
 
 fn headline(r: &Snapshot) -> (&'static str, String) {
@@ -366,6 +400,10 @@ fn headline(r: &Snapshot) -> (&'static str, String) {
         ),
         (State::Normal, Some(_), Some(_)) => (
             tr("Fans are responding", "Ventoinhas respondendo", "Los ventiladores responden"),
+            r.problem.clone().unwrap_or_default(),
+        ),
+        _ if l.cpu_not_reported() => (
+            tr("No fan alert on this model", "Sem alerta neste modelo", "Sin aviso en este modelo"),
             r.problem.clone().unwrap_or_default(),
         ),
         _ => (
@@ -401,8 +439,8 @@ fn speed(rpm: Option<u16>) -> String {
 }
 
 /// From 0 to 1. Zero is only for no reading, which hides the bar.
-fn bar_height(rpm: u16) -> f32 {
-    (f32::from(rpm) / SPEED_TOP).clamp(0.02, 1.0)
+fn bar_height(rpm: u16, top: f32) -> f32 {
+    (f32::from(rpm) / top).clamp(0.02, 1.0)
 }
 
 /// `5 min ago`.
@@ -704,7 +742,10 @@ mod tests {
         assert_eq!(series.line().matches('L').count(), 1);
         let c = series.bars();
         assert_eq!((c[0], c[5]), (Some(5_200), None));
-        assert_eq!((bar_height(5_200), bar_height(0)), (1.0, 0.02));
+        assert_eq!(
+            (bar_height(5_200, SPEED_TOP), bar_height(0, SPEED_TOP)),
+            (1.0, 0.02)
+        );
     }
 
     #[test]

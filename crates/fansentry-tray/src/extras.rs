@@ -5,13 +5,14 @@ use fansentry_core::monitor::Snapshot;
 use fansentry_games::{
     enter_power, foreground_program, is_running, leave_power, load_rules, Change, GameRule, Watcher,
 };
-use fansentry_lights::{LightError, Lights, Scene, SimulatedKeyboard};
+use fansentry_lights::{LightError, Lights, OnBattery, Scene, SimulatedKeyboard};
 use fansentry_ui::LightStatus;
-use fansentry_wmi::{load_light, load_light_control, save_light_status};
+use fansentry_wmi::{load_light, load_light_battery, load_light_control, model, save_light_status};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
 const TICK: Duration = Duration::from_millis(500);
 /// The game in front is checked once in this many ticks.
@@ -41,7 +42,7 @@ impl Extras {
             let mut keyboard = Keyboard::new(if simulated {
                 || Ok(Lights::with(Box::new(SimulatedKeyboard::new())))
             } else {
-                Lights::connect
+                || Lights::connect(model().as_deref())
             });
             let mut status = None;
             let (began, mut last, mut tick) = (Instant::now(), Instant::now(), 0u32);
@@ -59,10 +60,9 @@ impl Extras {
                 tick = tick.wrapping_add(1);
 
                 let wanted = load_light_control().then(|| {
-                    games
-                        .scene()
-                        .or_else(|| Scene::from_text(&load_light()?))
-                        .unwrap_or_default()
+                    let saved = load_light().and_then(|text| Scene::from_text(&text));
+                    let choice = OnBattery::from_name(&load_light_battery());
+                    choose(saved.unwrap_or_default(), games.scene(), choice, on_battery)
                 });
                 let cpu_c = snapshot
                     .lock()
@@ -95,6 +95,32 @@ impl Extras {
             leave_power();
         }
     }
+}
+
+/// Light to show now. Lights the person turned off stay off, even in a game.
+fn choose(
+    saved: Scene,
+    game: Option<Scene>,
+    choice: OnBattery,
+    on_battery: impl Fn() -> bool,
+) -> Scene {
+    if !saved.on {
+        return saved;
+    }
+    let scene = game.unwrap_or(saved);
+    if choice != OnBattery::Same && on_battery() {
+        choice.adapt(scene)
+    } else {
+        scene
+    }
+}
+
+fn on_battery() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the pointer refers to a live local variable.
+    let known = unsafe { GetSystemPowerStatus(&mut status) }.is_ok();
+    // 1 is plugged in and 255 is unknown.
+    known && status.ACLineStatus == 0
 }
 
 struct Games {
@@ -280,6 +306,19 @@ mod tests {
         assert_eq!(simulated.accepted(), sent);
         keyboard.show(None, None, now);
         assert!(keyboard.lights.is_none() && simulated.accepted() == sent);
+    }
+
+    #[test]
+    fn battery_and_off_come_before_the_game() {
+        let (saved, game) = (Scene::default(), scene(5));
+        let pick = |saved: &Scene, choice, battery| {
+            choose(saved.clone(), game.clone(), choice, || battery)
+        };
+        assert_eq!(Some(pick(&saved, OnBattery::Off, false)), game);
+        assert_eq!(pick(&saved, OnBattery::Dim, true).brightness, 40);
+        assert!(!pick(&saved, OnBattery::Off, true).on);
+        let off = Scene { on: false, ..saved };
+        assert_eq!(pick(&off, OnBattery::Same, false), off);
     }
 
     #[test]

@@ -29,8 +29,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_E_ACCESS_DENIED,
-    WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE, WBEM_E_NOT_FOUND, WBEM_FLAG_FORWARD_ONLY,
-    WBEM_FLAG_RETURN_IMMEDIATELY,
+    WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE, WBEM_E_NOT_FOUND, WBEM_E_NOT_SUPPORTED,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
 };
 
 /// Longest wait to connect or for each reading.
@@ -181,6 +181,7 @@ fn translate(e: windows::core::Error) -> ReadError {
         WBEM_E_INVALID_CLASS.0,
         WBEM_E_INVALID_NAMESPACE.0,
         WBEM_E_NOT_FOUND.0,
+        WBEM_E_NOT_SUPPORTED.0,
     ]
     .contains(&code)
     {
@@ -322,7 +323,8 @@ pub fn model() -> Option<String> {
 }
 
 fn read_text(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<String> {
-    let mut text = [0u16; 128];
+    // The saved light themes are the longest.
+    let mut text = [0u16; 1024];
     let mut bytes = size_of_val(&text) as u32;
     // SAFETY: `bytes` states the real size of `text`, and the function never writes past it.
     let r = unsafe {
@@ -349,6 +351,8 @@ const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
 const LIGHT: PCWSTR = w!("Light");
 const LIGHT_CONTROL: PCWSTR = w!("LightControl");
 const LIGHT_STATUS: PCWSTR = w!("LightStatus");
+const LIGHT_BATTERY: PCWSTR = w!("LightOnBattery");
+const LIGHT_THEMES: PCWSTR = w!("LightThemes");
 
 /// Language chosen in the window or, if none was, the one Windows uses.
 pub fn load_language() -> Language {
@@ -438,6 +442,24 @@ pub fn load_light_status() -> String {
 
 pub fn save_light_status(status: &str) {
     save_text(LIGHT_STATUS, status);
+}
+
+/// What the light does on battery, as text. Whoever uses it must check it.
+pub fn load_light_battery() -> String {
+    read_text(HKEY_CURRENT_USER, SETTINGS, LIGHT_BATTERY).unwrap_or_default()
+}
+
+pub fn save_light_battery(choice: &str) {
+    save_text(LIGHT_BATTERY, choice);
+}
+
+/// Lights saved with a name, as text. Whoever uses it must check it.
+pub fn load_light_themes() -> String {
+    read_text(HKEY_CURRENT_USER, SETTINGS, LIGHT_THEMES).unwrap_or_default()
+}
+
+pub fn save_light_themes(themes: &str) {
+    save_text(LIGHT_THEMES, themes);
 }
 
 fn save_text(name: PCWSTR, value: &str) {

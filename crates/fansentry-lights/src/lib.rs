@@ -4,30 +4,34 @@
 //! controller's flash, its power animations or its firmware.
 
 mod device;
+mod layout;
 mod protocol;
 mod scene;
 mod sim;
+mod themes;
 
-pub use scene::{temperature_color, Color, Effect, Scene, ZONES};
+pub use scene::{temperature_color, Color, Effect, OnBattery, Scene, Speed, ZONES};
 pub use sim::SimulatedKeyboard;
+pub use themes::{LightTheme, LightThemes, MAX_THEMES};
 
 use protocol::{Action, Command, Mode};
 use std::fmt;
 use std::time::{Duration, Instant};
 
-/// Controller id of each zone, in the order of [`Scene::colors`] (meant to be left to right).
+/// Ids used by the four-zone keyboards of this family, left to right. No other id is ever sent.
 ///
-/// Not confirmed on the 5515. If the order is wrong, or nothing lights up, correct it here with
-/// what the `identify_zones` example shows.
-pub const ZONE_IDS: [u8; ZONES] = ZONE_ID_SETS[0];
-
-/// Ids used by the four-zone keyboards of this family. No other id is ever sent.
-pub const ZONE_ID_SETS: [[u8; ZONES]; 2] = [[0x00, 0x01, 0x02, 0x03], [0x10, 0x11, 0x12, 0x13]];
+/// The first is how Dell's own software describes the 5515. It is not confirmed that the
+/// controller uses the same numbers: the `identify_zones` example tries every set.
+pub const ZONE_ID_SETS: [[u8; ZONES]; 3] = [
+    [0x08, 0x09, 0x0A, 0x0B],
+    [0x00, 0x01, 0x02, 0x03],
+    [0x10, 0x11, 0x12, 0x13],
+];
 
 /// Shortest time between two changes caused only by the temperature.
 const TEMPERATURE_EVERY: Duration = Duration::from_secs(5);
-/// Time of each step of an animation, in milliseconds.
-const STEP_MS: u16 = 2_000;
+/// Time of a color that stays, in milliseconds.
+const STILL_MS: u16 = 2_000;
 const RAINBOW: [Color; 6] = [
     Color::new(255, 0, 0),
     Color::new(255, 255, 0),
@@ -74,20 +78,26 @@ type Program = Vec<(Vec<u8>, Vec<Action>)>;
 
 pub struct Lights {
     transport: Box<dyn Transport>,
+    zones: [u8; ZONES],
     /// What the keyboard shows, if known.
     shown: Option<(Scene, Program)>,
     sent_at: Option<Instant>,
 }
 
 impl Lights {
-    /// Finds and opens the controller. Sends nothing to it.
-    pub fn connect() -> Result<Lights, LightError> {
-        Ok(Lights::with(Box::new(device::Controller::open()?)))
+    /// Finds and opens the controller, if the zones of this laptop are known. Sends nothing to it.
+    pub fn connect(model: Option<&str>) -> Result<Lights, LightError> {
+        let zones = layout::zones(model).ok_or(LightError::NotFound)?;
+        Ok(Lights {
+            zones,
+            ..Lights::with(Box::new(device::Controller::open()?))
+        })
     }
 
     pub fn with(transport: Box<dyn Transport>) -> Lights {
         Lights {
             transport,
+            zones: ZONE_ID_SETS[0],
             shown: None,
             sent_at: None,
         }
@@ -106,7 +116,7 @@ impl Lights {
         cpu_c: Option<u8>,
         now: Instant,
     ) -> Result<(), LightError> {
-        let program = program(scene, cpu_c);
+        let program = program(scene, self.zones, cpu_c);
         if let Some((shown, playing)) = &self.shown {
             let recent = self
                 .sent_at
@@ -130,7 +140,7 @@ impl Lights {
 
     /// Lights a single zone in white, by its position in [`Scene::colors`].
     pub fn light_only(&mut self, zone: usize) -> Result<(), LightError> {
-        self.light_id(*ZONE_IDS.get(zone).ok_or(LightError::Refused)?)
+        self.light_id(*self.zones.get(zone).ok_or(LightError::Refused)?)
     }
 
     /// Lights a single controller id in white and turns off the others of its set.
@@ -168,7 +178,7 @@ impl Lights {
 fn still(color: Color) -> Action {
     Action {
         mode: Mode::Still,
-        duration_ms: STEP_MS,
+        duration_ms: STILL_MS,
         color,
     }
 }
@@ -180,18 +190,56 @@ fn morph(color: Color) -> Action {
     }
 }
 
-fn program(scene: &Scene, cpu_c: Option<u8>) -> Program {
-    // Brightness goes in the colors: sources disagree on which way the controller's own dimmer works.
-    let dim = |color: Color| color.dimmed(scene.brightness);
+/// What a zone repeats, counted from the left.
+fn steps(scene: &Scene, zone: usize, cpu_c: Option<u8>) -> Vec<Action> {
+    let color = scene.colors[zone];
+    let mut actions = match scene.effect {
+        _ if !scene.on => vec![still(Color::BLACK)],
+        Effect::Static => vec![still(color)],
+        Effect::Breathing => vec![morph(color), morph(Color::BLACK)],
+        Effect::Pulse => vec![still(color), still(Color::BLACK)],
+        Effect::TwoColors => vec![morph(color), morph(scene.second)],
+        Effect::ColorCycle => RAINBOW.map(morph).to_vec(),
+        Effect::Wave => {
+            let mut colors = RAINBOW;
+            colors.rotate_right(zone);
+            colors.map(morph).to_vec()
+        }
+        Effect::Temperature => vec![still(temperature_color(cpu_c))],
+    };
+    let moving = actions.len() > 1;
+    for action in &mut actions {
+        // Brightness goes in the colors: sources disagree on which way the controller's own dimmer
+        // works.
+        action.color = action.color.dimmed(scene.brightness);
+        if moving {
+            action.duration_ms = scene.speed.step_ms();
+        }
+    }
+    actions
+}
+
+/// Close to what the keyboard shows some time after the scene started.
+pub fn colors_at(scene: &Scene, cpu_c: Option<u8>, elapsed: Duration) -> [Color; ZONES] {
+    std::array::from_fn(|zone| {
+        let steps = steps(scene, zone, cpu_c);
+        let length = u128::from(steps[0].duration_ms);
+        let position = elapsed.as_millis() % (length * steps.len() as u128);
+        let now = (position / length) as usize;
+        let (from, to) = (steps[now], steps[(now + 1) % steps.len()]);
+        match from.mode {
+            Mode::Still => from.color,
+            Mode::Morph => from
+                .color
+                .mixed(to.color, (position % length) as f32 / length as f32),
+        }
+    })
+}
+
+fn program(scene: &Scene, zones: [u8; ZONES], cpu_c: Option<u8>) -> Program {
     let mut program = Program::new();
-    for (id, color) in ZONE_IDS.into_iter().zip(scene.colors) {
-        let actions = match scene.effect {
-            _ if !scene.on => vec![still(Color::BLACK)],
-            Effect::Static => vec![still(dim(color))],
-            Effect::Breathing => vec![morph(dim(color)), morph(Color::BLACK)],
-            Effect::ColorCycle => RAINBOW.map(|c| morph(dim(c))).to_vec(),
-            Effect::Temperature => vec![still(dim(temperature_color(cpu_c)))],
-        };
+    for (zone, id) in zones.into_iter().enumerate() {
+        let actions = steps(scene, zone, cpu_c);
         // Zones that do the same share the commands: fewer reports, and they stay in step.
         match program.iter_mut().find(|(_, same)| *same == actions) {
             Some((ids, _)) => ids.push(id),
@@ -269,6 +317,65 @@ mod tests {
         scene.effect = Effect::ColorCycle;
         lights.apply(&scene, None).unwrap();
         assert_eq!(keyboard.steps(3), RAINBOW);
+    }
+
+    #[test]
+    fn new_effects_reach_the_keyboard() {
+        let (mut lights, keyboard) = setup();
+        let mut scene = Scene {
+            effect: Effect::TwoColors,
+            colors: [RED; ZONES],
+            second: BLUE,
+            ..Scene::default()
+        };
+        lights.apply(&scene, None).unwrap();
+        assert_eq!(keyboard.steps(1), [RED, BLUE]);
+        scene.effect = Effect::Pulse;
+        lights.apply(&scene, None).unwrap();
+        assert_eq!(keyboard.steps(2), [RED, Color::BLACK]);
+        scene.effect = Effect::Wave;
+        lights.apply(&scene, None).unwrap();
+        // The color moves to the right: each zone shows next what its left neighbor shows now.
+        for zone in 1..ZONES {
+            assert_eq!(keyboard.steps(zone)[1], keyboard.steps(zone - 1)[0]);
+        }
+        let sent = keyboard.accepted();
+        scene.speed = Speed::Fast;
+        lights.apply(&scene, None).unwrap();
+        assert!(keyboard.accepted() > sent, "a new speed must be sent");
+    }
+
+    #[test]
+    fn no_effect_flashes_quickly() {
+        for effect in Effect::ALL {
+            for speed in Speed::ALL {
+                let scene = Scene {
+                    effect,
+                    speed,
+                    ..Scene::default()
+                };
+                assert!(steps(&scene, 0, None)
+                    .iter()
+                    .all(|a| a.duration_ms >= 1_000));
+            }
+        }
+    }
+
+    #[test]
+    fn preview_fades_and_blinks() {
+        let mut scene = Scene {
+            effect: Effect::TwoColors,
+            colors: [RED; ZONES],
+            second: BLUE,
+            ..Scene::default()
+        };
+        let at = |scene: &Scene, ms| colors_at(scene, None, Duration::from_millis(ms))[0];
+        assert_eq!((at(&scene, 0), at(&scene, 2_000)), (RED, BLUE));
+        assert_eq!(at(&scene, 1_000), Color::new(128, 0, 128));
+        scene.effect = Effect::Pulse;
+        assert_eq!((at(&scene, 1_999), at(&scene, 2_001)), (RED, Color::BLACK));
+        scene.on = false;
+        assert_eq!(at(&scene, 0), Color::BLACK);
     }
 
     #[test]

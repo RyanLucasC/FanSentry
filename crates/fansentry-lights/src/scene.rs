@@ -29,6 +29,17 @@ impl Color {
         Some(Color { r, g, b })
     }
 
+    /// Part of the way to another color: 0 is this one, 1 the other.
+    pub(crate) fn mixed(self, other: Color, part: f32) -> Color {
+        let mix =
+            |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * part).round() as u8;
+        Color::new(
+            mix(self.r, other.r),
+            mix(self.g, other.g),
+            mix(self.b, other.b),
+        )
+    }
+
     pub(crate) fn dimmed(self, percent: u8) -> Color {
         let part = |c: u8| ((u16::from(c) * u16::from(percent.min(100)) + 50) / 100) as u8;
         Color::new(part(self.r), part(self.g), part(self.b))
@@ -45,17 +56,26 @@ impl fmt::Display for Color {
 pub enum Effect {
     Static,
     Breathing,
+    /// On and off, without fading.
+    Pulse,
+    /// Fades between the zone's color and [`Scene::second`].
+    TwoColors,
     /// All zones go through the rainbow together. Ignores the chosen colors.
     ColorCycle,
+    /// The rainbow runs across the zones. Ignores the chosen colors.
+    Wave,
     /// Follows the CPU temperature. Ignores the chosen colors.
     Temperature,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 4] = [
+    pub const ALL: [Effect; 7] = [
         Effect::Static,
         Effect::Breathing,
+        Effect::Pulse,
+        Effect::TwoColors,
         Effect::ColorCycle,
+        Effect::Wave,
         Effect::Temperature,
     ];
 
@@ -64,13 +84,49 @@ impl Effect {
         match self {
             Effect::Static => "static",
             Effect::Breathing => "breathing",
+            Effect::Pulse => "pulse",
+            Effect::TwoColors => "two-colors",
             Effect::ColorCycle => "color-cycle",
+            Effect::Wave => "wave",
             Effect::Temperature => "temperature",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Effect> {
         Effect::ALL.into_iter().find(|e| e.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speed {
+    Slow,
+    Medium,
+    Fast,
+}
+
+impl Speed {
+    pub const ALL: [Speed; 3] = [Speed::Slow, Speed::Medium, Speed::Fast];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Speed::Slow => "slow",
+            Speed::Medium => "medium",
+            Speed::Fast => "fast",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Speed> {
+        Speed::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// Time of each step of an effect. Never below one second: quick flashes can hurt people
+    /// with photosensitive epilepsy.
+    pub(crate) fn step_ms(self) -> u16 {
+        match self {
+            Speed::Slow => 4_000,
+            Speed::Medium => 2_000,
+            Speed::Fast => 1_000,
+        }
     }
 }
 
@@ -81,6 +137,9 @@ pub struct Scene {
     /// 0 to 100. Above that counts as 100.
     pub brightness: u8,
     pub colors: [Color; ZONES],
+    pub speed: Speed,
+    /// Only for [`Effect::TwoColors`].
+    pub second: Color,
 }
 
 impl Default for Scene {
@@ -90,25 +149,36 @@ impl Default for Scene {
             effect: Effect::Static,
             brightness: 100,
             colors: [Color::new(255, 255, 255); ZONES],
+            speed: Speed::Medium,
+            second: Color::new(0, 0, 255),
         }
     }
 }
 
 impl Scene {
-    /// One line for the registry: `v1 on static 100 #ffffff #ffffff #ffffff #ffffff`.
+    /// One line for the registry: `v2 on static 100 medium`, the four colors and the second one.
     pub fn to_text(&self) -> String {
         let [a, b, c, d] = self.colors;
         format!(
-            "v1 {} {} {} {a} {b} {c} {d}",
+            "v2 {} {} {} {} {a} {b} {c} {d} {}",
             if self.on { "on" } else { "off" },
             self.effect.name(),
             self.brightness.min(100),
+            self.speed.name(),
+            self.second,
         )
     }
 
     pub fn from_text(text: &str) -> Option<Scene> {
-        let parts: Vec<&str> = text.split(' ').take(ZONES + 5).collect();
-        let &["v1", on, effect, brightness, a, b, c, d] = parts.as_slice() else {
+        // The first version had neither speed nor second color.
+        if let Some(old) = text.strip_prefix("v1 ") {
+            let (start, colors) = old.split_at_checked(old.find(" #")?)?;
+            let new = Scene::default();
+            let (speed, second) = (new.speed.name(), new.second);
+            return Scene::from_text(&format!("v2 {start} {speed}{colors} {second}"));
+        }
+        let parts: Vec<&str> = text.split(' ').take(ZONES + 7).collect();
+        let &["v2", on, effect, brightness, speed, a, b, c, d, second] = parts.as_slice() else {
             return None;
         };
         let scene = Scene {
@@ -121,9 +191,46 @@ impl Scene {
                 Color::from_hex(c)?,
                 Color::from_hex(d)?,
             ],
+            speed: Speed::from_name(speed)?,
+            second: Color::from_hex(second)?,
         };
         // Only the exact form we write is valid: no other spelling, no number out of range.
         (scene.to_text() == text).then_some(scene)
+    }
+}
+
+/// What to do with the light while the laptop runs on battery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnBattery {
+    Same,
+    Dim,
+    Off,
+}
+
+impl OnBattery {
+    pub const ALL: [OnBattery; 3] = [OnBattery::Same, OnBattery::Dim, OnBattery::Off];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            OnBattery::Same => "same",
+            OnBattery::Dim => "dim",
+            OnBattery::Off => "off",
+        }
+    }
+
+    /// Anything unknown counts as no change.
+    pub fn from_name(name: &str) -> OnBattery {
+        let found = OnBattery::ALL.into_iter().find(|b| b.name() == name);
+        found.unwrap_or(OnBattery::Same)
+    }
+
+    pub fn adapt(self, mut scene: Scene) -> Scene {
+        match self {
+            OnBattery::Same => {}
+            OnBattery::Dim => scene.brightness = scene.brightness.min(100) * 2 / 5,
+            OnBattery::Off => scene.on = false,
+        }
+        scene
     }
 }
 
@@ -176,18 +283,41 @@ mod tests {
                 effect,
                 brightness: 7,
                 colors: [1, 2, 3, 4].map(|n| Color::new(n, 0, 255)),
+                speed: Speed::Fast,
+                second: Color::new(9, 8, 7),
             };
             assert_eq!(Scene::from_text(&scene.to_text()), Some(scene));
         }
     }
 
     #[test]
+    fn battery_saves_light_only_if_asked() {
+        let scene = Scene::default();
+        for choice in OnBattery::ALL {
+            assert_eq!(OnBattery::from_name(choice.name()), choice);
+        }
+        assert_eq!(OnBattery::from_name("?").adapt(scene.clone()), scene);
+        assert_eq!(OnBattery::Dim.adapt(scene.clone()).brightness, 40);
+        assert!(!OnBattery::Off.adapt(scene).on);
+    }
+
+    #[test]
     fn damaged_scene_is_refused() {
         let good = Scene::default().to_text();
-        assert_eq!(good, "v1 on static 100 #ffffff #ffffff #ffffff #ffffff");
+        assert_eq!(
+            good,
+            "v2 on static 100 medium #ffffff #ffffff #ffffff #ffffff #0000ff"
+        );
+        let old = "v1 on static 100 #ffffff #ffffff #ffffff #ffffff";
+        assert_eq!(Scene::from_text(old), Some(Scene::default()));
         for bad in [
             String::new(),
-            good.replace("v1", "v2"),
+            good.replace("v2", "v3"),
+            good.replace("v2", "v1"),
+            good.replace("medium", "instant"),
+            old.replace(" #ffffff #ffffff", " #ffffff"),
+            format!("{old} #ffffff"),
+            format!("v1 {old}"),
             good.replace("on", "maybe"),
             good.replace("static", "strobe"),
             good.replace("100", "101"),
