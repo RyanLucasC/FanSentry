@@ -29,7 +29,7 @@
 
 O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz muita coisa. Para quem só quer acompanhar temperatura e ventoinhas, ele é pesado. O FanSentry faz essa parte sem atrapalhar.
 
-**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry 0.4.1 ficou em 4 MB e o Command Center variou de 343 a 956 MB. A versão 0.5.0 tem também um pequeno processo que reabre o FanSentry se ele falhar: uma versão de teste ficou em 5,6 MB durante 1 minuto, com os dois processos. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também tem curva de ventoinha, mais perfis térmicos e overclock.
+**Como os números foram medidos:** em um Dell G15 5515 em 24 de dezembro de 2026, sem contar a janela de nenhum dos dois. A memória é a privada dos processos em segundo plano, em 6 minutos com os dois programas abertos: o FanSentry 0.4.1 ficou em 4 MB e o Command Center variou de 343 a 956 MB. A versão 0.5.1 tem também um pequeno processo que reabre o FanSentry se ele falhar: uma versão de teste ficou em 5,6 MB durante 1 minuto, com os dois processos. O espaço em disco não conta os instaladores que o Command Center guarda. A comparação é de peso, não de funções: o Command Center também tem curva de ventoinha, mais perfis térmicos e overclock.
 
 ## O que faz
 
