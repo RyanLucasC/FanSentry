@@ -103,7 +103,7 @@ O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho n
 Para conferir se o download saiu mesmo deste repositório, com o [GitHub CLI](https://cli.github.com):
 
 ```powershell
-gh attestation verify FanSentry-0.4.0-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.4.1-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Para remover:
