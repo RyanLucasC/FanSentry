@@ -20,8 +20,6 @@
 
 ## What it does
 
-> The download is version 0.3.0. This page also describes version 0.4.0, which is in the source code and not released yet: keyboard lights, games, PC usage, the compact window and the 24-hour summary.
-
 - Shows the temperature and fan speed of the CPU and the graphics card.
 - Stays in the Windows tray. The window only opens when you click the icon.
 - Tells you when something needs attention, and stays quiet the rest of the time.
@@ -87,12 +85,12 @@ Have one of them? Run this in a PowerShell window opened as administrator and se
 
 3. Accept the administrator prompt. The program is not digitally signed, so Windows may show "Unknown publisher".
 
-The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself: since version 0.4.0, you can turn that on in Settings.
+The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself, but you can turn that on in Settings.
 
 To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com):
 
 ```powershell
-gh attestation verify FanSentry-0.3.0-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.4.0-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 To uninstall:
