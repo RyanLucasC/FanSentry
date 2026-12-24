@@ -49,7 +49,7 @@ impl Extras {
             while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
                 let now = Instant::now();
                 if now - last > SLEPT {
-                    keyboard.forget();
+                    keyboard.wake();
                 }
                 last = now;
                 if tick % GAME_TICKS == 0 {
@@ -204,10 +204,9 @@ impl Keyboard {
         }
     }
 
-    fn forget(&mut self) {
-        if let Some(lights) = &mut self.lights {
-            lights.forget();
-        }
+    /// Connects again after a sleep: the controller may have left and come back.
+    fn wake(&mut self) {
+        (self.lights, self.failures, self.failed_at) = (None, 0, None);
     }
 
     /// With `None`, lets go of the keyboard and sends nothing.
@@ -224,8 +223,8 @@ impl Keyboard {
                 } else {
                     LightStatus::Unknown
                 },
-                // A keyboard in trouble gets its rest even if the choice changes meanwhile.
-                failed_at: self.failed_at.filter(|_| wanted.is_some()),
+                // A keyboard in trouble gets its rest, even if turned off and on again meanwhile.
+                failed_at: self.failed_at,
                 wanted,
                 ..Keyboard::new(connect)
             };
@@ -350,11 +349,16 @@ mod tests {
         assert_eq!(CONNECTIONS.get(), ATTEMPTS);
         resting.show(scene(8), Some(50), later + RETRY);
         assert_eq!(resting.status, LightStatus::Working);
-        // Turning it off and on again is a new chance.
+        // Turning it off and on again is a new chance, after the rest.
         simulated.set_failure(None);
         for wanted in [None, scene(9), scene(9)] {
-            keyboard.show(wanted, Some(50), start);
+            keyboard.show(wanted, Some(50), later);
         }
         assert_eq!(keyboard.status, LightStatus::Working);
+        // Waking up connects again at once.
+        let before = CONNECTIONS.get();
+        keyboard.wake();
+        keyboard.show(scene(9), Some(50), later);
+        assert_eq!(CONNECTIONS.get(), before + 1);
     }
 }

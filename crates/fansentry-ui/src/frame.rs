@@ -4,20 +4,24 @@ use crate::ui::MainWindow;
 use slint::{ComponentHandle, PhysicalPosition};
 use std::cell::Cell;
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, SystemParametersInfoW, SPI_GETWORKAREA,
+    EnumThreadWindows, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect,
+    GetWindowThreadProcessId, SystemParametersInfoW, SPI_GETWORKAREA,
 };
 
 /// Size of the compact window, as in `window.slint`.
-const COMPACT: (f32, f32) = (292.0, 72.0);
+const COMPACT: (f32, f32) = (312.0, 72.0);
 /// The full one, with its title bar.
 const FULL: (f32, f32) = (800.0, 680.0);
 const MARGIN: f32 = 16.0;
@@ -89,17 +93,20 @@ pub fn connect_compact(window: &MainWindow, compact: bool) {
             if opening.take() && compact {
                 return;
             }
-            let here = window.window().position();
+            // Minimized, Windows keeps the window far outside every screen.
+            let here = Some(window.window().position()).filter(|p| on_screen(*p));
             let next = if compact {
-                large.set(Some(here));
+                large.set(here);
                 small
                     .get()
+                    .filter(|p| on_screen(*p))
                     .or_else(|| corner(window.window().scale_factor()))
             } else {
-                small.set(Some(here));
+                small.set(here);
                 // Opened already small: there is no earlier place, and the corner has no room.
                 large
                     .get()
+                    .filter(|p| on_screen(*p))
                     .or_else(|| middle(window.window().scale_factor()))
             };
             if let Some(p) = next {
@@ -119,6 +126,53 @@ pub fn connect_compact(window: &MainWindow, compact: bool) {
             }
         }
     });
+}
+
+/// Is another program covering the whole screen where this window is, such as a game?
+pub fn covered(window: &MainWindow) -> bool {
+    let (p, size) = (window.window().position(), window.window().size());
+    let middle = POINT {
+        x: p.x + size.width as i32 / 2,
+        y: p.y + size.height as i32 / 2,
+    };
+    let (mut process, mut area) = (0, RECT::default());
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; each pointer refers to a live local variable.
+    unsafe {
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, Some(&mut process));
+        let ours = MonitorFromPoint(middle, MONITOR_DEFAULTTONULL);
+        if front.is_invalid() || process == GetCurrentProcessId() || ours.is_invalid() {
+            return false;
+        }
+        // The desktop is as large as the screen and covers nothing.
+        let mut class = [0u16; 16];
+        let length = GetClassNameW(front, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..length]);
+        if front == GetShellWindow() || class == "WorkerW" || class == "Progman" {
+            return false;
+        }
+        MonitorFromWindow(front, MONITOR_DEFAULTTONULL) == ours
+            && GetWindowRect(front, &mut area).is_ok()
+            && GetMonitorInfoW(ours, &mut screen).as_bool()
+            && area.left <= screen.rcMonitor.left
+            && area.top <= screen.rcMonitor.top
+            && area.right >= screen.rcMonitor.right
+            && area.bottom >= screen.rcMonitor.bottom
+    }
+}
+
+/// Is the title bar of a window at this place within reach? Its monitor may have been unplugged.
+fn on_screen(p: PhysicalPosition) -> bool {
+    let inside = POINT {
+        x: p.x + 40,
+        y: p.y + 20,
+    };
+    // SAFETY: plain query.
+    !unsafe { MonitorFromPoint(inside, MONITOR_DEFAULTTONULL) }.is_invalid()
 }
 
 fn work_area() -> Option<RECT> {

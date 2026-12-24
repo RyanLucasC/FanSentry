@@ -2,8 +2,8 @@
 
 use fansentry_core::monitor::{self, Connect, Control, Snapshot, Watchdog};
 use fansentry_core::{
-    each_since, is_measured, recent, temperature, tr, trf, HeatWarning, Language, Reading, State,
-    Theme, Unit, HEAT_LIMITS, VERSION,
+    each_since, is_measured, recent, temperature, tr, trf, HeatWarning, Language, ReadError,
+    Reading, State, Theme, Unit, HEAT_LIMITS, VERSION,
 };
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -262,7 +262,9 @@ pub fn open(
                 frame::style(look.0);
                 styled = Some(look);
             }
-            let on_screen = !window.window().is_minimized();
+            // Drawing and measuring stop while nobody can see them. The compact window is on top.
+            let on_screen = !window.window().is_minimized()
+                && (window.get_compact() || !frame::covered(&window));
             window.set_shown(on_screen);
             visible.store(on_screen, Ordering::Relaxed);
             if let Some(new) = usages.try_iter().last() {
@@ -281,6 +283,11 @@ pub fn open(
                 watchdog.heard(Instant::now());
                 window.set_hot(heat.observe(began.elapsed(), r.reading.cpu_c, heat_limit.get()));
                 window.set_dark(is_dark(theme.get()));
+                let animated = animations_enabled();
+                if animated != window.get_animated() {
+                    window.set_animated(animated);
+                    window.set_opening(3);
+                }
                 series.borrow_mut().push(&r.reading);
                 show(&window, &r, &series.borrow());
                 shown = r;
@@ -406,6 +413,22 @@ fn headline(r: &Snapshot) -> (&'static str, String) {
             tr("No fan alert on this model", "Sem alerta neste modelo", "Sin aviso en este modelo"),
             r.problem.clone().unwrap_or_default(),
         ),
+        // The number received only matters to whoever reads the terminal.
+        _ if l
+            .failures
+            .iter()
+            .any(|f| matches!(f.1, ReadError::ImpossibleValue(_))) =>
+        {
+            (
+                tr("No reading", "Sem leitura", "Sin lectura"),
+                tr(
+                    "The laptop sent an invalid reading. Trying again.",
+                    "O notebook enviou uma leitura inválida. Tentando de novo.",
+                    "El portátil envió una lectura no válida. Intentando de nuevo.",
+                )
+                .into(),
+            )
+        }
         _ => (
             tr("No reading", "Sem leitura", "Sin lectura"),
             r.problem
@@ -598,7 +621,7 @@ impl Series {
                 previous = None;
                 continue;
             };
-            let linked = previous.is_some_and(|a| *t - a <= GAP);
+            let linked = previous.is_some_and(|a| t.saturating_sub(a) <= GAP);
             let x = self.position(*t, now).max(0.0) * 680.0;
             let y = chart_y(*c);
             let _ = write!(d, "{}{x:.1} {y:.1}", if linked { 'L' } else { 'M' });

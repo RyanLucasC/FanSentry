@@ -33,7 +33,6 @@ const TIMER_CLOSE: usize = 3;
 const MSG_ICON: u32 = WM_APP + 1;
 pub const MSG_SNAPSHOT: u32 = WM_APP + 2;
 const MSG_COMPACT: u32 = WM_APP + 3;
-const CMD_HISTORY: usize = 1;
 const CMD_EXIT: usize = 2;
 const CMD_OPEN: usize = 3;
 const UNLOCKED: usize = 8; // WTS_SESSION_UNLOCK
@@ -378,16 +377,6 @@ impl Tray {
             let _ = AppendMenuW(
                 menu,
                 MF_STRING,
-                CMD_HISTORY,
-                &HSTRING::from(tr(
-                    "Open history folder",
-                    "Abrir pasta do histórico",
-                    "Abrir carpeta del historial",
-                )),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
                 CMD_EXIT,
                 &HSTRING::from(tr("Exit", "Sair", "Salir")),
             );
@@ -407,7 +396,6 @@ impl Tray {
             let _ = DestroyMenu(menu);
             match choice.0 as usize {
                 CMD_OPEN => self.open(),
-                CMD_HISTORY => open_history(),
                 CMD_EXIT => self.exit(true),
                 _ => {}
             }

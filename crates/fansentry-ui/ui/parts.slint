@@ -26,6 +26,8 @@ export global Theme {
 export global Motion {
     in property <bool> on;
     out property <duration> fast: on ? 140ms : 0ms;
+    // What the person moves: switches, choices and pages.
+    out property <duration> control: on ? 170ms : 0ms;
     out property <duration> medium: on ? 260ms : 0ms;
     out property <duration> slow: on ? 420ms : 0ms;
 }
@@ -105,13 +107,14 @@ export component Choice inherits Rectangle {
     border-radius: self.height / 2;
     background: Theme.raised;
     Rectangle {
-        x: 3px + root.current * root.cell;
+        // While hidden, it stays inside its own group.
+        x: 3px + clamp(root.current, 0, root.options.length - 1) * root.cell;
         width: root.cell;
         height: root.thickness;
         border-radius: root.thickness / 2;
         background: Theme.text;
         visible: !root.idle;
-        animate x { duration: Motion.medium; easing: ease-in-out; }
+        animate x { duration: Motion.control; easing: cubic-bezier(0.2, 0, 0, 1); }
     }
     for name[i] in root.options: Rectangle {
         x: 3px + i * root.cell;
@@ -129,7 +132,7 @@ export component Choice inherits Rectangle {
             text: name;
             font-size: root.size;
             color: i == root.current ? Theme.page : touch.has-hover ? Theme.text : Theme.muted;
-            animate color { duration: Motion.medium; }
+            animate color { duration: Motion.control; }
         }
         focus-area := FocusScope {
             enabled: root.reachable;
@@ -156,7 +159,7 @@ export component Toggle inherits Rectangle {
     border-width: focus-area.has-focus ? 2px : 0px;
     border-color: Theme.text;
     background: on ? Theme.gold-mark : Theme.control;
-    animate background { duration: Motion.medium; }
+    animate background { duration: Motion.control; }
     accessible-role: button;
     accessible-label: label;
     accessible-checkable: true;
@@ -169,7 +172,7 @@ export component Toggle inherits Rectangle {
         x: root.on ? parent.width - self.width - 4px : 4px;
         border-radius: 11px;
         background: root.on ? #121314 : #ffffff;
-        animate x, width, background { duration: Motion.medium; easing: ease-in-out; }
+        animate x, width, background { duration: Motion.control; easing: cubic-bezier(0.2, 0, 0, 1); }
     }
     focus-area := FocusScope {
         enabled: root.reachable;
@@ -262,7 +265,7 @@ export component Mark inherits Rectangle {
         viewbox-width: 64; viewbox-height: 64;
         fill: Theme.text;
         commands: "M63 7H33C19 7 14.5 15 11.5 26L2 58C12 41 19 23 35 23H48Z";
-        animate x, y { duration: Motion.on ? 620ms : 0ms; easing: ease-out-quint; }
+        animate x, y { duration: Motion.on ? 480ms : 0ms; easing: ease-out-quint; }
         animate opacity { duration: Motion.medium; }
     }
     Path {
@@ -274,8 +277,8 @@ export component Mark inherits Rectangle {
         viewbox-width: 64; viewbox-height: 64;
         fill: Theme.gold-mark;
         commands: "M54 29H38C27 29 21 38 13 57C23 48 30 44 38 44H41Z";
-        animate x, y { delay: Motion.on ? 140ms : 0ms; duration: Motion.on ? 700ms : 0ms; easing: ease-out-quint; }
-        animate opacity { delay: Motion.on ? 140ms : 0ms; duration: Motion.medium; }
+        animate x, y { delay: Motion.on ? 90ms : 0ms; duration: Motion.on ? 520ms : 0ms; easing: ease-out-quint; }
+        animate opacity { delay: Motion.on ? 90ms : 0ms; duration: Motion.medium; }
     }
 }
 
@@ -357,31 +360,36 @@ export component Strip inherits Rectangle {
     }
 }
 
-// A page over the home page, with its name and the way back.
+// A page over the home page, with its name and the way back. The background covers the home page
+// at once, so that two pages never show through each other; only the contents move.
 export component Sheet inherits Rectangle {
     in property <string> title;
     in property <bool> active;
     callback back;
-    x: active || !Motion.on ? 0px : 32px;
-    opacity: active ? 1 : 0;
-    visible: self.opacity > 0;
+    visible: active;
     background: Theme.page;
-    animate x { duration: Motion.medium; easing: ease-out-quint; }
-    animate opacity { duration: Motion.medium; easing: ease-out; }
     TouchArea { enabled: root.active; }
-    HorizontalLayout {
-        x: 22px;
-        y: 22px;
-        width: parent.width - 44px;
-        height: 52px;
-        spacing: 16px;
-        VerticalLayout {
-            alignment: center;
-            Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.active; activated => { root.back(); } }
+    Rectangle {
+        x: root.active || !Motion.on ? 0px : 24px;
+        width: root.width;
+        height: root.height;
+        opacity: root.active ? 1 : 0;
+        animate x { duration: root.active ? Motion.medium : 0ms; easing: cubic-bezier(0, 0, 0, 1); }
+        animate opacity { duration: root.active ? Motion.control : 0ms; easing: ease-out; }
+        HorizontalLayout {
+            x: 22px;
+            y: 22px;
+            width: parent.width - 44px;
+            height: 52px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center;
+                Button { icon: "M9 1L3 7L9 13"; lean: -2px; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.active; activated => { root.back(); } }
+            }
+            Label { text: root.title; font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
         }
-        Label { text: root.title; font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
+        @children
     }
-    @children
 }
 
 // A short text to edit. It goes back to the current value when what was typed is not valid.

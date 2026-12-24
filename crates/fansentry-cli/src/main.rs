@@ -3,7 +3,10 @@ use fansentry_core::{
     Source, State, CPU_FAN, GPU_FAN, VERSION,
 };
 use fansentry_sim::{Scenario, Simulator};
-use fansentry_wmi::{harden_process, load_language, load_unit, local_timestamp, model, Laptop};
+use fansentry_wmi::{
+    harden_process, load_language, load_unit, local_timestamp, model, name_in_use, Laptop,
+    TRAY_NAME,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
@@ -333,6 +336,15 @@ fn optional(absent: bool, text: String) -> String {
 fn record(o: &Options) -> Result<ExitCode, String> {
     let path = match &o.file {
         Some(c) => c.clone(),
+        // Two programs moving the same file to the previous one would lose rows.
+        None if name_in_use(TRAY_NAME) => {
+            return Err(tr(
+                "The tray is already recording the history. To record another one, use --file",
+                "A bandeja já está gravando o histórico. Para gravar outro, use --file",
+                "La bandeja ya está guardando el historial. Para guardar otro, usa --file",
+            )
+            .into())
+        }
         None => History::default_path().ok_or(tr(
             "LOCALAPPDATA folder not found",
             "não achei a pasta LOCALAPPDATA",

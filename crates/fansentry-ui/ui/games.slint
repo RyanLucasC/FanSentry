@@ -15,23 +15,23 @@ export component GamesPage inherits Sheet {
     callback compact-clicked(int);
     callback game-power-clicked(int, int);
     callback light-clicked(int, int);
-    property <bool> adding;
+    in-out property <bool> adding;
     property <[string]> modes: [Lang.t("Efficiency", "Economia", "Ahorro"), Lang.t("Balanced", "Equilibrado", "Equilibrado"), Lang.t("Performance", "Desempenho", "Rendimiento")];
     property <string> same: Lang.t("Keep", "Não mudar", "No cambiar");
     title: adding ? Lang.t("Choose an open program", "Escolha um programa aberto", "Elige un programa abierto") : Lang.t("Games", "Jogos", "Juegos");
     changed active => { root.adding = false; }
 
-    HorizontalLayout {
+    if !root.adding: HorizontalLayout {
         x: parent.width - self.width - 22px;
         y: 31px;
         width: self.preferred-width;
         height: 34px;
         Button {
-            text: root.adding ? Lang.t("Cancel", "Cancelar", "Cancelar") : Lang.t("Add game", "Adicionar jogo", "Añadir juego");
+            text: Lang.t("Add game", "Adicionar jogo", "Añadir juego");
             reachable: root.active;
             activated => {
-                if (!root.adding) { root.programs-wanted(); }
-                root.adding = !root.adding;
+                root.programs-wanted();
+                root.adding = true;
             }
         }
     }

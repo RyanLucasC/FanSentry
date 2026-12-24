@@ -7,7 +7,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::{w, BSTR, PCWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, E_ACCESSDENIED};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, E_ACCESSDENIED,
+};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -23,8 +25,8 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, ProcessRedirectionTrustPolicy,
-    SetProcessMitigationPolicy,
+    OpenMutexW, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+    ProcessRedirectionTrustPolicy, SetProcessMitigationPolicy, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Wmi::{
@@ -57,6 +59,23 @@ pub struct Laptop {
     silences: u32,
     /// Windows errors in a row.
     errors: u32,
+}
+
+/// Held by the tray that records the history, while it runs.
+pub const TRAY_NAME: PCWSTR = w!("Local\\FanSentryTray");
+
+/// Does another FanSentry hold this name? "Access denied" also means yes: it runs as administrator.
+pub fn name_in_use(name: PCWSTR) -> bool {
+    // SAFETY: plain query; the handle, if any, is closed right away.
+    unsafe {
+        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) {
+            Ok(m) => {
+                let _ = CloseHandle(m);
+                true
+            }
+            Err(e) => e.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
+        }
+    }
 }
 
 impl Laptop {

@@ -80,8 +80,17 @@ impl fmt::Display for Profile {
                 "desconhecido (0x{c:02X})",
                 "desconocido (0x{c:02X})"
             )),
-            // Dell's own names, the same in every language.
-            known => f.write_str(&known.id()),
+            Profile::Quiet => f.write_str(tr("Quiet", "Silencioso", "Silencioso")),
+            Profile::Balanced => f.write_str(tr("Balanced", "Equilibrado", "Equilibrado")),
+            Profile::BalancedPerformance => f.write_str(tr(
+                "Balanced performance",
+                "Equilibrado forte",
+                "Equilibrado alto",
+            )),
+            Profile::Performance => f.write_str(tr("Performance", "Desempenho", "Rendimiento")),
+            Profile::Cool => f.write_str(tr("Cool", "Frio", "Frío")),
+            Profile::LowPower => f.write_str(tr("Low power", "Economia", "Ahorro")),
+            Profile::GMode => f.write_str("G-Mode"),
         }
     }
 }

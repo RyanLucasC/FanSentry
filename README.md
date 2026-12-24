@@ -31,7 +31,7 @@
 - Shows how much of the CPU, graphics card and memory is in use, also in the compact window. It is read only while the window is open and not minimized, and is not saved in the history.
 - Colors the laptop keyboard by zone, with a color wheel, twelve ready colors, RGB values and brightness. **Experimental** and off by default: it was only tested in simulation.
 - Has seven keyboard effects: fixed, breathing, blink, two colors, color cycle, rainbow across the zones and CPU heat. There are three speeds, never faster than one change per second.
-- Turns the keyboard lights off with one button, dims them or turns them off on battery, and saves up to four themes with a name.
+- Turns the keyboard lights off in one click, dims them or turns them off on battery, and saves up to four themes with a name.
 - Switches the keyboard light, the Windows power mode and the compact window when a game you chose opens, and puts them back afterwards.
 - Shows temperatures in °C or °F, in light or dark colors.
 
@@ -84,7 +84,7 @@ Have one of them? Run this in a PowerShell window opened as administrator and se
 
 3. Accept the administrator prompt. The program is not digitally signed, so Windows may show "Unknown publisher".
 
-The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut, runs a test and leaves the tray open. FanSentry does not start with Windows by itself: since version 0.4.0, you can turn that on in Settings.
+The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself: since version 0.4.0, you can turn that on in Settings.
 
 To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com):
 

@@ -47,6 +47,8 @@ pub struct Detector {
     limits: Limits,
     suspected_since: Option<Duration>,
     last: Option<Duration>,
+    /// Last time with numbers.
+    seen: Option<Duration>,
     failures: u32,
 }
 
@@ -86,6 +88,13 @@ impl Detector {
                 self.state(now)
             };
         };
+        // After a blind period, one reading is not enough to say the fan stayed slow all along.
+        if self.failures >= self.limits.failures_in_a_row
+            && self.seen.is_some_and(|t| self.state(t) != State::Stuck)
+        {
+            self.suspected_since = None;
+        }
+        self.seen = Some(now);
         self.failures = 0;
         let hot = if self.suspected_since.is_some() {
             self.limits.cpu_cool_c
@@ -169,6 +178,19 @@ mod tests {
         d.observe(s(0), &reading(91, 2_800));
         assert_eq!(d.observe(s(10), &Reading::default()), State::Suspected);
         assert_eq!(d.observe(s(20), &reading(91, 2_800)), State::Stuck);
+    }
+
+    #[test]
+    fn a_blind_period_restarts_the_count_but_keeps_an_alert() {
+        for (seen, after) in [(0, State::Suspected), (20, State::Stuck)] {
+            let mut d = Detector::default();
+            d.observe(s(0), &reading(91, 2_800));
+            d.observe(s(seen), &reading(91, 2_800));
+            for t in 1..=3 {
+                d.observe(s(seen + t), &Reading::default());
+            }
+            assert_eq!(d.observe(s(seen + 60), &reading(91, 2_800)), after);
+        }
     }
 
     #[test]

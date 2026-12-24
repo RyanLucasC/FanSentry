@@ -168,6 +168,15 @@ pub fn connect(window: &MainWindow, extras: Extras) -> Shared {
                 on: true,
                 ..p.extras.scene.clone()
             };
+            let name = if name.trim().is_empty() {
+                let used = |n: &String| p.extras.themes.0.iter().any(|t| t.name == *n);
+                (1..=MAX_THEMES)
+                    .map(|i| format!("{} {i}", tr("Theme", "Tema", "Tema")))
+                    .find(|n| !used(n))
+                    .unwrap_or_default()
+            } else {
+                name.to_string()
+            };
             let saved = p.extras.themes.save(&name, &scene);
             if saved {
                 (p.extras.save_themes)(&p.extras.themes);
@@ -433,9 +442,9 @@ fn rows(rules: &Rules) -> Vec<GameRow> {
 fn note(on: bool, status: LightStatus) -> &'static str {
     match status {
         _ if !on => tr(
-            "Still being tested. Turn it on to choose the colors of the laptop keyboard.",
-            "Ainda em teste. Ligue para escolher as cores do teclado do notebook.",
-            "Aún en pruebas. Actívalo para elegir los colores del teclado del portátil.",
+            "Still being tested. Choose On to set the colors of the laptop keyboard.",
+            "Ainda em teste. Escolha Acesa para definir as cores do teclado do notebook.",
+            "Todavía en pruebas. Elige Encendida para definir los colores del teclado del portátil.",
         ),
         LightStatus::NotFound => tr(
             "FanSentry does not know the keyboard light of this laptop, so it changes nothing.",

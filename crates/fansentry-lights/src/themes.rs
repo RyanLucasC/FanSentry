@@ -3,7 +3,7 @@
 use crate::Scene;
 
 pub const MAX_THEMES: usize = 4;
-const MAX_NAME: usize = 14;
+const MAX_NAME: usize = 12;
 const VERSION: &str = "1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ mod tests {
         assert!(themes.save("Noiteazul", &scene));
         assert_eq!((themes.0.len(), themes.0[0].scene.brightness), (1, 20));
         for i in 1..MAX_THEMES {
-            assert!(themes.save(&format!("{i} çççççççççççç"), &scene));
+            assert!(themes.save(&format!("{i} çççççççççç"), &scene));
         }
         assert!(!themes.save("one more", &scene));
         // What the registry reader accepts.

@@ -138,6 +138,7 @@ pub fn run(
                 NOT_CONNECTED,
             ),
         };
+        let failed = !reading.failures.is_empty();
         let state = detector.observe(base + began.elapsed(), &reading);
         let recorded = record(&mut history, path.as_ref(), &timestamp(), &reading, state);
         let problem = match (reading.failures.first(), recorded) {
@@ -164,7 +165,11 @@ pub fn run(
                     detector = laptop
                         .as_ref()
                         .map_or_else(Detector::default, Detector::for_laptop);
-                    next_try = Duration::ZERO;
+                    if failed {
+                        // Starts over instead of waiting for the pause from before the sleep.
+                        opened = None;
+                    }
+                    (attempts, next_try) = (0, Duration::ZERO);
                     wait = SETTLE;
                 }
             }
