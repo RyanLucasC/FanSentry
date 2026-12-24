@@ -48,7 +48,7 @@ O FanSentry **nunca controla as ventoinhas**: não muda a rotação, o perfil ne
 3. **Notebook real.** Depois, os sensores, as zonas e as cores do teclado foram conferidos no Dell G15 5515.
 4. **Conferência automática.** Os testes rodam no GitHub Actions a cada mudança. O GitHub também monta cada download e assina uma prova da origem.
 
-É escrito em Rust, com a janela em [Slint](https://slint.dev), usando Claude Code como ferramenta.
+É escrito em Rust, com a janela em [Slint](https://slint.dev).
 
 ## Antes de instalar
 

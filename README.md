@@ -48,7 +48,7 @@ FanSentry **never controls the fans**: it does not change fan speed, thermal pro
 3. **Real laptop.** Sensors, keyboard zones and colors were then checked on the Dell G15 5515.
 4. **Automatic checks.** Tests run on GitHub Actions on every change. GitHub also builds each download and signs a proof of where it came from.
 
-It is written in Rust, with the window in [Slint](https://slint.dev), using Claude Code as a tool.
+It is written in Rust, with the window in [Slint](https://slint.dev).
 
 ## Before you install
 
