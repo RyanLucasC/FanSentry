@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 fansentry-core = { path = "../fansentry-core" }
+fansentry-games = { path = "../fansentry-games" }
+fansentry-lights = { path = "../fansentry-lights" }
 fansentry-ui = { path = "../fansentry-ui" }
 fansentry-sim = { path = "../fansentry-sim" }
 fansentry-wmi = { path = "../fansentry-wmi" }

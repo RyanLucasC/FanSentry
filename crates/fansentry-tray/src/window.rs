@@ -1,6 +1,6 @@
 //! Talks to the Windows tray through a window that is never shown.
 
-use crate::{number::number_icon, text};
+use crate::{extras::Extras, number::number_icon, text};
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
 use fansentry_core::{tr, trf, HeatWarning, History, Language, State, Unit};
 use fansentry_ui::icon::load_icon;
@@ -29,8 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const REPEAT: Duration = Duration::from_secs(300);
 const TIMER_WATCHDOG: usize = 1;
 const TIMER_OPEN: usize = 2;
+const TIMER_CLOSE: usize = 3;
 const MSG_ICON: u32 = WM_APP + 1;
 pub const MSG_SNAPSHOT: u32 = WM_APP + 2;
+const MSG_COMPACT: u32 = WM_APP + 3;
 const CMD_HISTORY: usize = 1;
 const CMD_EXIT: usize = 2;
 const CMD_OPEN: usize = 3;
@@ -56,6 +58,8 @@ struct Tray {
     follow_language: bool,
     /// Main window, in another process so that closing it gives the memory back.
     opened: RefCell<Option<Child>>,
+    /// The window was opened by a game, not by the person.
+    for_game: Cell<bool>,
     /// Arguments the window receives.
     arguments: Vec<String>,
     /// This program, at its real path and locked against swapping.
@@ -113,6 +117,7 @@ pub fn run(
             simulated: simulated.is_some(),
             follow_language: language.is_none(),
             opened: RefCell::default(),
+            for_game: Cell::default(),
             program,
             watchdog: RefCell::default(),
             notified_at: Cell::new(Instant::now()),
@@ -141,7 +146,11 @@ pub fn run(
         // Without this, only the repeated alert on unlock is lost.
         let _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
         tray.update(true);
-        on_ready(window.0 as isize);
+        let id = window.0 as isize;
+        let extras = Extras::start(Arc::clone(&tray.snapshot), tray.simulated, move |open| {
+            post(id, MSG_COMPACT, open.into())
+        });
+        on_ready(id);
         SetTimer(Some(window), TIMER_WATCHDOG, 10_000, None);
 
         let mut msg = MSG::default();
@@ -150,21 +159,19 @@ pub fn run(
             DispatchMessageW(&msg);
         }
         let _ = DestroyIcon(tray.icon.get());
+        extras.finish();
     }
     Ok(())
 }
 
 /// Tells the window, from any thread, that there is a new snapshot.
 pub fn notify_snapshot(window: isize) {
+    post(window, MSG_SNAPSHOT, 0);
+}
+
+fn post(window: isize, msg: u32, w: usize) {
     // SAFETY: PostMessageW accepts calls from other threads; an invalid window only returns an error.
-    let _ = unsafe {
-        PostMessageW(
-            Some(HWND(window as *mut _)),
-            MSG_SNAPSHOT,
-            WPARAM(0),
-            LPARAM(0),
-        )
-    };
+    let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), msg, WPARAM(w), LPARAM(0)) };
 }
 
 extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -181,7 +188,21 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 let _ = unsafe { KillTimer(Some(window), TIMER_OPEN) };
                 b.open();
             }
+            WM_TIMER if w.0 == TIMER_CLOSE => {
+                // SAFETY: timer created by this same window.
+                let _ = unsafe { KillTimer(Some(window), TIMER_CLOSE) };
+                b.game_window(false);
+            }
             WM_TIMER => b.check_monitor(),
+            MSG_COMPACT => {
+                // SAFETY: timer of this same window; a missing one only returns an error.
+                let _ = unsafe { KillTimer(Some(window), TIMER_CLOSE) };
+                b.game_window(w.0 != 0);
+            }
+            // Windows is closing and will not wait for the usual way out.
+            WM_ENDSESSION if w.0 != 0 && !b.simulated => {
+                fansentry_games::leave_power();
+            }
             MSG_ICON if l.0 as u32 == WM_RBUTTONUP => b.menu(),
             MSG_ICON if l.0 as u32 == WM_LBUTTONUP => b.open(),
             WM_POWERBROADCAST => {
@@ -401,10 +422,7 @@ impl Tray {
         if let Some(Ok(None)) = opened.as_mut().map(Child::try_wait) {
             // SAFETY: query and focus; a missing window only returns an error.
             unsafe {
-                let window = FindWindowW(None, &HSTRING::from(fansentry_ui::title(self.simulated)))
-                    .ok()
-                    .filter(|j| IsWindowVisible(*j).as_bool());
-                if let Some(j) = window {
+                if let Some(j) = opened.as_ref().and_then(|c| self.window_of(c)) {
                     let _ = ShowWindow(j, SW_RESTORE);
                     let _ = SetForegroundWindow(j);
                 } else {
@@ -414,6 +432,7 @@ impl Tray {
             }
             return;
         }
+        self.for_game.set(false);
         match Command::new(&self.program).args(&self.arguments).spawn() {
             Ok(child) => *opened = Some(child),
             Err(e) => {
@@ -430,6 +449,56 @@ impl Tray {
                 );
                 copy_text(&e.to_string(), &mut d.szInfo);
                 self.send(false, &d);
+            }
+        }
+    }
+
+    /// Opens the compact window for a game, and closes it afterwards if it is still compact.
+    fn game_window(&self, open: bool) {
+        let Ok(mut opened) = self.opened.try_borrow_mut() else {
+            return;
+        };
+        let alive = matches!(opened.as_mut().map(Child::try_wait), Some(Ok(None)));
+        // With a stuck fan, the alert is what matters: a new small window would not show it yet.
+        if open && !alive && self.snapshot().state != State::Stuck {
+            let mut arguments = self.arguments.clone();
+            arguments.insert(1, "--compact".into());
+            *opened = Command::new(&self.program).args(arguments).spawn().ok();
+            self.for_game.set(true);
+        } else if !open && alive && self.for_game.get() {
+            let window = opened.as_ref().and_then(|c| self.window_of(c));
+            let Some(window) = window else {
+                // Still opening: closes it as soon as it appears.
+                // SAFETY: timer of this same window.
+                unsafe { SetTimer(Some(self.window), TIMER_CLOSE, 700, None) };
+                return;
+            };
+            self.for_game.set(false);
+            // SAFETY: plain query; a missing window only returns zero.
+            let style = unsafe { GetWindowLongW(window, GWL_EXSTYLE) } as u32;
+            // The window only reads and saves each choice at once: ending it leaves nothing pending.
+            if style & WS_EX_TOPMOST.0 != 0 {
+                if let Some(mut child) = opened.take() {
+                    let _ = child.kill();
+                }
+            }
+        }
+    }
+
+    /// The visible window of the process this tray opened, and not another one with the same title.
+    fn window_of(&self, child: &Child) -> Option<HWND> {
+        let title = HSTRING::from(fansentry_ui::title(self.simulated));
+        let mut last = None;
+        loop {
+            let mut owner = 0;
+            // SAFETY: plain queries; a window that is gone ends the search.
+            unsafe {
+                let window = FindWindowExW(None, last, None, &title).ok()?;
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner == child.id() && IsWindowVisible(window).as_bool() {
+                    return Some(window);
+                }
+                last = Some(window);
             }
         }
     }

@@ -1,0 +1,195 @@
+import { Lang, Theme, Motion, Label, Card, Choice, Toggle, Strip, Sheet, Field, Wheel } from "parts.slint";
+
+export component LightsPage inherits Sheet {
+    in property <bool> on;
+    in property <int> effect;
+    in property <float> brightness;
+    // Chosen colors, and the ones the effect shows at this moment.
+    in property <[color]> zones;
+    in property <[color]> zones-now;
+    in property <string> note;
+    callback toggled();
+    callback effect-clicked(int);
+    callback brightness-moved(float);
+    callback painted(int, color);
+    callback typed(int, string);
+    pure callback color-name(color) -> string;
+    in property <image> wheel;
+    // -1 paints every zone at once.
+    property <int> zone: -1;
+    property <color> chosen: zones[max(0, zone)];
+    // Kept apart from the color: black, white and gray cannot give the hue back.
+    property <float> hue;
+    property <float> saturation;
+    property <float> light: 1;
+    init => { root.follow(); }
+    changed chosen => { root.follow(); }
+    function follow() {
+        if (root.chosen != hsv(root.hue, root.saturation, root.light)) {
+            root.hue = root.chosen.to-hsv().hue;
+            root.saturation = root.chosen.to-hsv().saturation;
+            root.light = root.chosen.to-hsv().value;
+        }
+    }
+    // Breathing and fixed use the chosen colors; the other effects make their own.
+    property <bool> paintable: on && effect < 2;
+    title: Lang.t("Keyboard light", "Luz do teclado", "Luz del teclado");
+
+    VerticalLayout {
+        x: 22px;
+        y: 88px;
+        width: parent.width - 44px;
+        spacing: 14px;
+        alignment: start;
+        Card {
+            HorizontalLayout {
+                padding: 20px;
+                spacing: 20px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Label { text: Lang.t("FanSentry controls the light", "O FanSentry controla a luz", "FanSentry controla la luz"); font-weight: 600; }
+                    Label { text: root.note; color: Theme.muted; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle { label: Lang.t("FanSentry controls the light", "O FanSentry controla a luz", "FanSentry controla la luz"); on: root.on; reachable: root.active; toggled => { root.toggled(); } }
+                }
+            }
+        }
+        Card {
+            height: 150px;
+            // Five rows of keys, colored by zone. It is a drawing, not the exact layout.
+            for column[z] in root.zones-now: Rectangle {
+                x: 20px + z * (parent.width - 40px) / 4;
+                y: 16px;
+                width: (parent.width - 40px) / 4;
+                height: parent.height - 32px;
+                property <bool> picked: root.zone == z || root.zone == -1;
+                accessible-role: button;
+                accessible-label: Lang.t("Zone ", "Zona ", "Zona ") + (z + 1);
+                accessible-checkable: true;
+                accessible-checked: picked;
+                accessible-action-default => { root.zone = z; }
+                for key in 20: Rectangle {
+                    x: mod(key, 4) * parent.width / 4 + 3px;
+                    y: floor(key / 4) * parent.height / 5 + 3px;
+                    width: parent.width / 4 - 6px;
+                    height: parent.height / 5 - 6px;
+                    border-radius: 6px;
+                    background: root.on ? column : Theme.raised;
+                    opacity: parent.picked ? 1 : 0.35;
+                    animate background { duration: Motion.on ? 250ms : 0ms; }
+                    animate opacity { duration: Motion.medium; }
+                }
+                Rectangle {
+                    border-radius: 9px;
+                    border-width: focus-area.has-focus ? 2px : 0px;
+                    border-color: Theme.text;
+                }
+                focus-area := FocusScope {
+                    enabled: root.active;
+                    key-pressed(e) => {
+                        if (e.text == Key.Return || e.text == Key.Space) {
+                            root.zone = z;
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { root.zone = z; } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            Card {
+                width: 470px;
+                height: 264px;
+                opacity: root.paintable ? 1 : 0.4;
+                animate opacity { duration: Motion.medium; }
+                HorizontalLayout {
+                    padding: 20px;
+                    spacing: 22px;
+                    VerticalLayout {
+                        alignment: center;
+                        Wheel {
+                            width: 208px;
+                            height: 208px;
+                            picture: root.wheel;
+                            hue: root.hue;
+                            saturation: root.saturation;
+                            shown: root.chosen;
+                            reachable: root.active && root.paintable;
+                            moved(h, s) => { root.pick(h, s, root.light == 0 ? 1 : root.light); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: space-between;
+                        Choice {
+                            cell: 38px;
+                            thickness: 26px;
+                            size: 12px;
+                            options: [Lang.t("All", "Todas", "Todas"), "1", "2", "3", "4"];
+                            current: root.zone + 1;
+                            reachable: root.active;
+                            chosen(i) => { root.zone = i - 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Field { label: "R"; name: Lang.t("Red, 0 to 255", "Vermelho, 0 a 255", "Rojo, 0 a 255"); value: root.chosen.red; reachable: root.active && root.paintable; entered(t) => { root.mix(t, root.chosen.green, root.chosen.blue); } }
+                            Field { label: "G"; name: Lang.t("Green, 0 to 255", "Verde, 0 a 255", "Verde, 0 a 255"); value: root.chosen.green; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, t, root.chosen.blue); } }
+                            Field { label: "B"; name: Lang.t("Blue, 0 to 255", "Azul, 0 a 255", "Azul, 0 a 255"); value: root.chosen.blue; reachable: root.active && root.paintable; entered(t) => { root.mix(root.chosen.red, root.chosen.green, t); } }
+                        }
+                        Field { name: Lang.t("Color code", "Código da cor", "Código del color"); value: root.color-name(root.chosen); reachable: root.active && root.paintable; entered(t) => { root.typed(root.zone, t); } }
+                        Label { text: Lang.t("Light or dark tone", "Tom claro ou escuro", "Tono claro u oscuro"); color: Theme.muted; font-size: 13px; }
+                        Strip {
+                            label: Lang.t("Light or dark tone", "Tom claro ou escuro", "Tono claro u oscuro");
+                            value: root.light;
+                            reachable: root.active && root.paintable;
+                            track: @linear-gradient(90deg, #000000, hsv(root.hue, root.saturation, 1));
+                            moved(v) => { root.pick(root.hue, root.saturation, v); }
+                        }
+                    }
+                }
+            }
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    alignment: start;
+                    Label { text: Lang.t("Effect", "Efeito", "Efecto"); font-weight: 600; }
+                    HorizontalLayout {
+                        alignment: start;
+                        Choice { cell: 113px; thickness: 28px; size: 13px; options: [Lang.t("Fixed", "Fixo", "Fijo"), Lang.t("Breathing", "Respirar", "Respirar")]; current: root.effect; idle: root.effect > 1; reachable: root.active; chosen(i) => { root.effect-clicked(i); } }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Choice { cell: 113px; thickness: 28px; size: 13px; options: [Lang.t("Color cycle", "Trocar de cor", "Cambiar de color"), Lang.t("CPU heat", "Calor da CPU", "Calor de la CPU")]; current: root.effect - 2; idle: root.effect < 2; reachable: root.active; chosen(i) => { root.effect-clicked(i + 2); } }
+                    }
+                    Label { text: Lang.t("Brightness", "Brilho", "Brillo"); font-weight: 600; }
+                    Strip {
+                        label: Lang.t("Brightness", "Brilho", "Brillo");
+                        value: root.brightness;
+                        reachable: root.active;
+                        moved(v) => { root.brightness-moved(v); }
+                    }
+                }
+            }
+        }
+    }
+
+    function pick(h: float, s: float, v: float) {
+        root.hue = h;
+        root.saturation = s;
+        root.light = v;
+        root.painted(root.zone, hsv(h, s, v));
+    }
+
+    function mix(r: string, g: string, b: string) {
+        if (r.is-float() && g.is-float() && b.is-float()) {
+            root.painted(root.zone, rgb(clamp(r.to-float(), 0, 255), clamp(g.to-float(), 0, 255), clamp(b.to-float(), 0, 255)));
+        }
+    }
+}

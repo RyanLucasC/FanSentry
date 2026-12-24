@@ -144,9 +144,12 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [ ] Back to Balanced on exit, suspend, screen lock or error
 
 ### Stage 6: lights, games and extras
-- [ ] Keyboard lights (`187C:0550`): find out how many zones the 5515 has
-- [ ] Per-game rules, G key and Windows power mode along with the profile
-- [ ] Temperatures over the game
+- [x] Keyboard lights (`187C:0550`) by zone, off by default: color wheel, RGB, brightness and effects, in the simulator
+- [ ] First run on the laptop, with the maintainer watching: order of the zones, colors, flicker and conflict with AWCC (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
+- [x] Per-game rules: light, Windows power mode and compact window, in the simulator
+- [ ] Per-game rules with a real game and the real power mode (it needs the Balanced power plan)
+- [x] Temperatures over the game: compact window that does not take the focus. It may not appear over exclusive full screen
+- [ ] G key
 
 ### Publishing
 - [x] README with risks and tested models

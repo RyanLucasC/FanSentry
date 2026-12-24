@@ -346,6 +346,9 @@ const UNIT: PCWSTR = w!("Temperature");
 const THEME: PCWSTR = w!("Theme");
 const HEAT: PCWSTR = w!("HighTemperature");
 const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
+const LIGHT: PCWSTR = w!("Light");
+const LIGHT_CONTROL: PCWSTR = w!("LightControl");
+const LIGHT_STATUS: PCWSTR = w!("LightStatus");
 
 /// Language chosen in the window or, if none was, the one Windows uses.
 pub fn load_language() -> Language {
@@ -408,6 +411,33 @@ pub fn load_tray_number() -> bool {
 
 pub fn save_tray_number(on: bool) {
     save_text(TRAY_NUMBER, if on { "on" } else { "off" });
+}
+
+/// Colors and effect of the keyboard, as text. Whoever uses it must check it.
+pub fn load_light() -> Option<String> {
+    read_text(HKEY_CURRENT_USER, SETTINGS, LIGHT)
+}
+
+pub fn save_light(scene: &str) {
+    save_text(LIGHT, scene);
+}
+
+/// Did the person let FanSentry control the keyboard light? Without a choice, it never touches it.
+pub fn load_light_control() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, LIGHT_CONTROL).as_deref() == Some("on")
+}
+
+pub fn save_light_control(on: bool) {
+    save_text(LIGHT_CONTROL, if on { "on" } else { "off" });
+}
+
+/// What the tray last said about the keyboard light, for the window to show.
+pub fn load_light_status() -> String {
+    read_text(HKEY_CURRENT_USER, SETTINGS, LIGHT_STATUS).unwrap_or_default()
+}
+
+pub fn save_light_status(status: &str) {
+    save_text(LIGHT_STATUS, status);
 }
 
 fn save_text(name: PCWSTR, value: &str) {
