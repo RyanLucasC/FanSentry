@@ -65,6 +65,15 @@ export component MainWindow inherits Window {
     in property <bool> hot;
     in property <bool> tray-number;
     callback tray-number-clicked();
+    // Balanced or G-Mode. The buttons only exist on a tested laptop.
+    in property <bool> modes-available;
+    // Position in the choice, or -1 for any other profile.
+    in property <int> mode: -1;
+    // Change under way, failure or explanation about the mode.
+    in property <string> mode-note;
+    callback mode-clicked(int);
+    in property <bool> rescue;
+    callback rescue-clicked();
     // Chart: 0, 10 minutes; 1, one hour; 2, 24 hours.
     in-out property <int> period;
     callback period-clicked();
@@ -229,9 +238,11 @@ export component MainWindow inherits Window {
                     font-weight: 350;
                     accessible-role: text;
                 }
-                if root.detail != "": Label { text: root.detail; color: Theme.muted; overflow: elide; }
+                // While stuck, the note about the mode is in the card below.
+                if root.detail != "" || (root.mode-note != "" && !root.stuck): Label { text: root.detail != "" ? root.detail : root.mode-note; color: Theme.muted; overflow: elide; }
             }
-            if root.memory-use != "" && !root.stuck: VerticalLayout {
+            // The note about the mode needs the room.
+            if root.memory-use != "" && root.mode-note == "" && root.detail == "" && !root.stuck: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     height: 36px;
@@ -245,7 +256,18 @@ export component MainWindow inherits Window {
                     }
                 }
             }
-            if root.profile != "": VerticalLayout {
+            if root.modes-available: VerticalLayout {
+                alignment: center;
+                Choice {
+                    options: [Lang.t("Balanced", "Equilibrado", "Equilibrado"), "G-Mode"];
+                    current: root.mode;
+                    idle: root.mode < 0;
+                    cell: 100px;
+                    reachable: root.page == Page.home;
+                    chosen(i) => { root.mode-clicked(i); }
+                }
+            }
+            if root.profile != "" && !root.modes-available: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     height: 36px;
@@ -270,12 +292,16 @@ export component MainWindow inherits Window {
             border-radius: 20px;
             background: Theme.alert-page;
             accessible-role: text;
-            accessible-label: Lang.t("Save your work now. ", "Salve seu trabalho agora. ", "Guarda tu trabajo ahora. ") + root.detail;
+            accessible-label: Lang.t("Save your work now. ", "Salve seu trabalho agora. ", "Guarda tu trabajo ahora. ") + root.detail + " " + root.mode-note;
             VerticalLayout {
                 padding: 18px;
                 spacing: 3px;
                 alignment: center;
-                Label { text: Lang.t("Save your work now", "Salve seu trabalho agora", "Guarda tu trabajo ahora"); font-size: 16px; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 20px;
+                    Label { text: Lang.t("Save your work now", "Salve seu trabalho agora", "Guarda tu trabajo ahora"); font-size: 16px; font-weight: 600; }
+                    Label { text: root.mode-note; color: Theme.muted; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                }
                 Label { text: Lang.t("If the fan does not speed up:", "Se a rotação não subir:", "Si el ventilador no acelera:"); color: Theme.muted; }
                 Label { text: Lang.t("1. Shut down the laptop and unplug the charger.", "1. Desligue o notebook e tire o carregador da tomada.", "1. Apaga el portátil y desconecta el cargador."); }
                 Label { text: Lang.t("2. Hold the power button for 30 seconds.", "2. Segure o botão de ligar por 30 segundos.", "2. Mantén pulsado el botón de encendido 30 segundos."); }
@@ -598,7 +624,8 @@ export component MainWindow inherits Window {
             padding: 22px;
             padding-top: 0px;
             padding-bottom: 14px;
-            spacing: 14px;
+            // One more row on tested laptops: tighter, so that the open question still fits.
+            spacing: root.modes-available ? 10px : 14px;
             alignment: start;
             HorizontalLayout {
                 spacing: 14px;
@@ -606,6 +633,8 @@ export component MainWindow inherits Window {
                 width: 371px;
                 VerticalLayout {
                     padding: 20px;
+                    padding-top: root.modes-available ? 16px : 20px;
+                    padding-bottom: self.padding-top;
                     spacing: 14px;
                     Label { text: Lang.t("Language", "Idioma", "Idioma"); font-weight: 600; }
                     HorizontalLayout {
@@ -620,6 +649,8 @@ export component MainWindow inherits Window {
                     width: 371px;
                     VerticalLayout {
                         padding: 20px;
+                        padding-top: root.modes-available ? 16px : 20px;
+                        padding-bottom: self.padding-top;
                         spacing: 14px;
                         Label { text: Lang.t("Temperature", "Temperatura", "Temperatura"); font-weight: 600; }
                         HorizontalLayout {
@@ -636,6 +667,8 @@ export component MainWindow inherits Window {
                     width: 371px;
                     VerticalLayout {
                         padding: 20px;
+                        padding-top: root.modes-available ? 16px : 20px;
+                        padding-bottom: self.padding-top;
                         spacing: 14px;
                         Label { text: Lang.t("Appearance", "Aparência", "Apariencia"); font-weight: 600; }
                         HorizontalLayout {
@@ -648,6 +681,8 @@ export component MainWindow inherits Window {
                     width: 371px;
                     VerticalLayout {
                         padding: 20px;
+                        padding-top: root.modes-available ? 16px : 20px;
+                        padding-bottom: self.padding-top;
                         spacing: 14px;
                         Label { text: Lang.t("Highlight heat from", "Destacar calor a partir de", "Resaltar el calor desde"); font-weight: 600; }
                         HorizontalLayout {
@@ -658,13 +693,26 @@ export component MainWindow inherits Window {
                 }
             }
             Card {
-                HorizontalLayout {
+                VerticalLayout {
                     padding: 20px;
-                    spacing: 20px;
-                    Label { text: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                    VerticalLayout {
-                        alignment: center;
-                        Toggle { label: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); on: root.tray-number; reachable: root.page == Page.settings; toggled => { root.tray-number-clicked(); } }
+                    padding-top: root.modes-available ? 16px : 20px;
+                    padding-bottom: self.padding-top;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 20px;
+                        Label { text: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("CPU temperature near the clock", "Temperatura do processador perto do relógio", "Temperatura del procesador cerca del reloj"); on: root.tray-number; reachable: root.page == Page.settings; toggled => { root.tray-number-clicked(); } }
+                        }
+                    }
+                    if root.modes-available: HorizontalLayout {
+                        spacing: 20px;
+                        Label { text: Lang.t("Turn G-Mode on if the CPU fan gets stuck", "Ligar o G-Mode se a ventoinha da CPU travar", "Activar G-Mode si el ventilador de la CPU se atasca"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Turn G-Mode on if the CPU fan gets stuck", "Ligar o G-Mode se a ventoinha da CPU travar", "Activar G-Mode si el ventilador de la CPU se atasca"); on: root.rescue; reachable: root.page == Page.settings; toggled => { root.rescue-clicked(); } }
+                        }
                     }
                 }
             }
@@ -753,7 +801,7 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                Label { text: root.cpu-speed; color: Theme.muted; font-size: 12px; }
+                Label { text: root.stuck ? Lang.t("Fan stuck?", "Travada?", "¿Atascado?") : root.cpu-speed; color: root.stuck ? Theme.alert : Theme.muted; font-size: 12px; }
                 if root.gpu-speed != "": Label { text: root.gpu-speed; color: Theme.muted; font-size: 12px; }
                 if root.memory-use != "": Label { text: Lang.t("Memory ", "Memória ", "Memoria ") + root.memory-use; color: Theme.muted; font-size: 12px; }
             }

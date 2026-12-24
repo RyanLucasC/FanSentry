@@ -19,23 +19,48 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
         ),
         (State::Stuck, ..) => (
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
-            tr("The last reading failed.", "A última leitura falhou.", "La última lectura falló.").into(),
-        ),
-        (State::Suspected, ..) => (
-            tr("Checking the fan", "Conferindo a ventoinha", "Comprobando el ventilador"),
             tr(
-                "Hot CPU with a slow fan. You will be warned if it lasts 20 seconds.",
-                "Processador quente com rotação baixa. Aviso se continuar por 20 segundos.",
-                "Procesador caliente con el ventilador lento. Recibirás un aviso si dura 20 segundos.",
+                "The last reading failed.",
+                "A última leitura falhou.",
+                "La última lectura falló.",
             )
             .into(),
         ),
+        (State::Suspected, ..) => (
+            tr(
+                "Checking the fan",
+                "Conferindo a ventoinha",
+                "Comprobando el ventilador",
+            ),
+            tr(
+                "Hot CPU and slow fan. Alert if it lasts 20 seconds.",
+                "Processador quente, rotação baixa. Alerta se durar 20 s.",
+                "Procesador caliente, ventilador lento. Aviso si dura 20 s.",
+            )
+            .into(),
+        ),
+        (State::Normal, ..) if r.settling => (
+            tr(
+                "Adjusting the fans",
+                "Ajustando as ventoinhas",
+                "Ajustando los ventiladores",
+            ),
+            String::new(),
+        ),
         (State::Normal, Some(_), Some(_)) => (
-            tr("Fans are responding", "Ventoinhas respondendo", "Los ventiladores responden"),
+            tr(
+                "Fans are responding",
+                "Ventoinhas respondendo",
+                "Los ventiladores responden",
+            ),
             r.problem.clone().unwrap_or_default(),
         ),
         _ if l.cpu_not_reported() => (
-            tr("No fan alert on this model", "Sem alerta neste modelo", "Sin aviso en este modelo"),
+            tr(
+                "No fan alert on this model",
+                "Sem alerta neste modelo",
+                "Sin aviso en este modelo",
+            ),
             r.problem.clone().unwrap_or_default(),
         ),
         // The number received only matters to whoever reads the terminal.
@@ -56,9 +81,9 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
         }
         _ => (
             tr("No reading", "Sem leitura", "Sin lectura"),
-            r.problem
-                .clone()
-                .unwrap_or_else(|| tr("Trying again.", "Tentando de novo.", "Intentando de nuevo.").into()),
+            r.problem.clone().unwrap_or_else(|| {
+                tr("Trying again.", "Tentando de novo.", "Intentando de nuevo.").into()
+            }),
         ),
     }
 }
@@ -83,6 +108,14 @@ pub fn speed(rpm: Option<u16>) -> String {
             v % 1_000
         ),
         Some(v) => format!("{v} RPM"),
+    }
+}
+
+/// Speed now. Right after a change of mode it is on its way, and not missing.
+pub fn speed_now(rpm: Option<u16>, settling: bool) -> String {
+    match rpm {
+        None if settling => tr("adjusting", "ajustando", "ajustando").into(),
+        rpm => speed(rpm),
     }
 }
 
@@ -144,10 +177,17 @@ mod tests {
             },
             state: State::Stuck,
             problem: None,
+            modes: Default::default(),
+            settling: false,
         };
         assert!(headline(&r).1.contains("91 °C") && headline(&r).1.contains("2,800"));
         r.state = State::Normal;
         assert_eq!(headline(&r).0, "Fans are responding");
+        (r.settling, r.reading.cpu_rpm) = (true, None);
+        assert_eq!(headline(&r).0, "Adjusting the fans");
+        assert_eq!(speed_now(None, true), "adjusting");
+        assert_eq!(speed_now(None, false), "no reading");
+        r.settling = false;
         r.reading = Reading::default();
         assert_eq!(headline(&r).0, "No reading");
         Language::Portuguese.set();

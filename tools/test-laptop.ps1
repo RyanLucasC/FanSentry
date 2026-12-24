@@ -1,6 +1,7 @@
 ﻿# For developers: tests the installed FanSentry on the real laptop. Run install.ps1 first.
-# It only reads: it does not touch the fans, AWCC or any service. It needs administrator rights,
-# and leaves the result in real-test.txt and real-test.png, next to install.ps1.
+# It asks for no change itself, but it opens the installed tray with your saved options: if you
+# turned them on, the keyboard light and "G-Mode if the CPU fan gets stuck" also work during the
+# test. It does not touch AWCC or any service. It needs administrator rights, and leaves the result in real-test.txt and real-test.png, next to install.ps1.
 # Only Windows' own modules: a program of the same user could leave a false one in the user's folder.
 $env:PSModulePath = "$PSHOME\Modules"
 $ErrorActionPreference = 'Stop'
@@ -48,7 +49,7 @@ public static IntPtr FindTray(uint pid){IntPtr a=IntPtr.Zero;EnumWindows((h,l)=>
     $age = ((Get-Date) - [datetime]::ParseExact($c[0], 'yyyy-MM-dd HH:mm:ss', $null)).TotalSeconds
     Write-Check 'history being recorded' (($age -lt 10) -and $c[1]) ($c -join ';')
     [void][F]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x202); Start-Sleep 7
-    $j = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)")
+    $j = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id) AND CommandLine LIKE '%--window%'")
     Write-Check 'window open' ($j.Count -eq 1)
     if ($j.Count -eq 1) {
         $w = Get-Process -Id $j[0].ProcessId

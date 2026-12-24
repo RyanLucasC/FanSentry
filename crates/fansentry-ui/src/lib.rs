@@ -21,6 +21,7 @@ mod day;
 mod extras;
 mod frame;
 pub mod icon;
+mod modes;
 mod settings;
 mod text;
 mod usage;
@@ -29,9 +30,10 @@ use chart::{bar_height, Charts, Series, BARS, GAP, PERIOD, SPEED_TOP};
 use day::{Day, DAY, RANGES};
 pub use extras::{Extras, LightStatus};
 pub use frame::uses_light_theme;
+pub use modes::ModeLink;
 use settings::is_dark;
 pub use settings::{Actions, Saved, Startup};
-use text::{ago, capitalize, clock, headline, lasting, speed};
+use text::{ago, capitalize, clock, headline, lasting, speed, speed_now};
 
 mod ui {
     slint::include_modules!();
@@ -58,10 +60,15 @@ pub struct Setup {
     pub saved: Saved,
     pub actions: Actions,
     pub extras: Extras,
+    /// The way to the tray. Without it (simulation), the window's own monitor changes the mode.
+    pub modes: Option<ModeLink>,
 }
 
 /// Size of the color wheel, as in `lights.slint`.
 const WHEEL: f32 = 208.0;
+
+/// A gap this long between two checks means the laptop slept.
+const SLEPT: Duration = Duration::from_secs(10);
 
 /// Opens the window and only returns when it closes.
 pub fn open(setup: Setup) -> Result<(), PlatformError> {
@@ -75,6 +82,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         saved,
         actions,
         extras,
+        modes,
     } = setup;
     if saved.compact {
         // Appears without taking the keyboard: it must not pull anyone out of a game.
@@ -129,10 +137,24 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let (controls, queue) = mpsc::channel();
     let weak = window.as_weak();
     let (output, snapshots) = mpsc::channel::<Snapshot>();
+    let modes = modes::connect(&window, modes, controls.clone());
+    // Only the tray looks for other programs and acts on a stuck fan.
+    let rules = monitor::Rules {
+        conflict: || false,
+        rescue: || false,
+    };
     let reading = thread::spawn(move || {
-        monitor::run(connect, None, timestamp, &for_detector, queue, move |r| {
-            let _ = output.send(r);
-        });
+        monitor::run(
+            connect,
+            None,
+            timestamp,
+            &for_detector,
+            rules,
+            queue,
+            move |r| {
+                let _ = output.send(r);
+            },
+        );
     });
     // Receives on the UI thread without blocking: a short timer checks whether anything arrived.
     frame::connect_compact(&window, saved.compact);
@@ -148,6 +170,8 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let mut heat = HeatWarning::default();
     let began = Instant::now();
     let mut watchdog = Watchdog::default();
+    let (mut silent, mut beat) = (false, Instant::now());
+    let awake = controls.clone();
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
@@ -156,9 +180,20 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
             let Some(window) = weak.upgrade() else {
                 return;
             };
+            // A long gap means the laptop slept, and what came before it does not count.
+            if beat.elapsed() > SLEPT {
+                let _ = awake.send(Control::Resume);
+            }
+            beat = Instant::now();
             // Only once the window exists, and again when the theme changes.
             full.fit(&window);
-            let look = (window.get_dark(), window.get_compact(), window.get_full());
+            full.offer(&window);
+            let look = (
+                window.get_dark(),
+                window.get_compact(),
+                window.get_full(),
+                window.window().scale_factor(),
+            );
             if styled != Some(look) {
                 if styled.is_none() {
                     icon::apply();
@@ -179,15 +214,22 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                 usage = new;
                 show_usage(&window, &usage);
             }
-            pages.borrow_mut().tick(&window, shown.reading.cpu_c);
+            if on_screen {
+                pages.borrow_mut().tick(&window, shown.reading.cpu_c);
+            } else {
+                pages.borrow_mut().save();
+            }
             if choices.changed.take() {
                 show(&window, &shown, &series.borrow());
                 show_usage(&window, &usage);
             }
-            if let Some(r) = watchdog.check(Instant::now()) {
+            if let Some(r) = watchdog.check(Instant::now()).filter(|_| !silent) {
+                silent = true;
                 show(&window, &r, &series.borrow());
+                shown = r;
             }
             for r in snapshots.try_iter() {
+                silent = false;
                 watchdog.heard(Instant::now());
                 window.set_hot(heat.observe(
                     began.elapsed(),
@@ -203,6 +245,9 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                 series.borrow_mut().push(&r.reading);
                 show(&window, &r, &series.borrow());
                 shown = r;
+            }
+            if on_screen {
+                modes.tick(&window, shown.modes, &shown.reading);
             }
         },
     );
@@ -232,13 +277,16 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
     window.set_profile(l.profile.map(|p| p.to_string()).unwrap_or_default().into());
     window.set_cpu_c(l.cpu_c.map_or(0, |c| unit.convert(c).into()));
     window.set_gpu_c(l.gpu_c.map_or(0, |c| unit.convert(c).into()));
-    window.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
-    window.set_cpu_speed(speed(l.cpu_rpm).into());
+    if !r.settling || l.cpu_rpm.is_some() {
+        // The dial goes on turning until the new speed is known.
+        window.set_cpu_rpm(l.cpu_rpm.map_or(-1, i32::from));
+    }
+    window.set_cpu_speed(speed_now(l.cpu_rpm, r.settling).into());
     window.set_gpu_missing(l.no_gpu_sensor);
     window.set_gpu_speed(if l.no_gpu_fan {
         SharedString::default()
     } else {
-        speed(l.gpu_rpm).into()
+        speed_now(l.gpu_rpm, r.settling).into()
     });
     window.set_chart(series.line(window.get_period()).into());
     show_summary(window, series);

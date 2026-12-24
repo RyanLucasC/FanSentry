@@ -21,6 +21,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Only what is already in main
+        run: |
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE) { throw 'this tag is not in main' }
       - run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -28,6 +33,7 @@ jobs:
         run: |
           $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME and version $version do not match" }
+          if (-not (Select-String -SimpleMatch "FanSentry-$version-" .github/release-notes.md)) { throw "the release notes are not about $version" }
           "VERSION=$version" >> $env:GITHUB_ENV
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked

@@ -4,6 +4,7 @@ mod detector;
 mod heat;
 mod history;
 mod language;
+pub mod mode;
 pub mod monitor;
 mod query;
 mod reading;

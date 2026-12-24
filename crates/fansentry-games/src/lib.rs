@@ -10,7 +10,7 @@ mod rules;
 mod system;
 mod watcher;
 
-pub use apps::{foreground_program, is_running, running_apps, RunningApp};
+pub use apps::{command_center_running, foreground_program, is_running, running_apps, RunningApp};
 pub use power::{
     enter_power, leave_power, power_mode, set_power_mode, PowerMode, PowerSource, Restore,
 };

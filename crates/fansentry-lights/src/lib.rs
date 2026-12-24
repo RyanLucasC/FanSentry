@@ -29,6 +29,8 @@ pub const ZONE_ID_SETS: [[u8; ZONES]; 3] = [
 
 /// Shortest time between two changes caused only by the temperature.
 const TEMPERATURE_EVERY: Duration = Duration::from_secs(5);
+/// How long the last temperature counts when the readings fail.
+const TEMPERATURE_KEPT: Duration = Duration::from_secs(30);
 /// Time of a color that stays, in milliseconds.
 const STILL_MS: u16 = 2_000;
 const RAINBOW: [Color; 6] = [
@@ -81,6 +83,8 @@ pub struct Lights {
     /// What the keyboard shows, if known.
     shown: Option<(Scene, Program)>,
     sent_at: Option<Instant>,
+    /// Last temperature, and when it was read.
+    known: Option<(u8, Instant)>,
 }
 
 impl Lights {
@@ -99,6 +103,7 @@ impl Lights {
             zones: ZONE_ID_SETS[0],
             shown: None,
             sent_at: None,
+            known: None,
         }
     }
 
@@ -115,6 +120,14 @@ impl Lights {
         cpu_c: Option<u8>,
         now: Instant,
     ) -> Result<(), LightError> {
+        if let Some(cpu_c) = cpu_c {
+            self.known = Some((cpu_c, now));
+        }
+        // One failed reading does not turn the keyboard gray.
+        let cpu_c = self
+            .known
+            .filter(|(_, at)| now.saturating_duration_since(*at) < TEMPERATURE_KEPT)
+            .map(|(cpu_c, _)| cpu_c);
         let program = program(scene, self.zones, cpu_c);
         if let Some((shown, playing)) = &self.shown {
             let recent = self
@@ -204,7 +217,11 @@ fn steps(scene: &Scene, zone: usize, cpu_c: Option<u8>) -> Vec<Action> {
             colors.rotate_right(zone);
             colors.map(morph).to_vec()
         }
-        Effect::Temperature => vec![still(temperature_color(cpu_c))],
+        // In steps, so that each degree does not send everything to the keyboard again.
+        Effect::Temperature => {
+            let steps = cpu_c.map(|c| c.saturating_add(2) / 4 * 4);
+            vec![still(temperature_color(steps))]
+        }
     };
     let moving = actions.len() > 1;
     for action in &mut actions {

@@ -1,12 +1,18 @@
-use fansentry_core::monitor::{run, Connect, Control, Snapshot, Watchdog};
-use fansentry_core::{ReadError, Reading, State};
+use fansentry_core::mode::{Mode, SwitchError};
+use fansentry_core::monitor::{run, Connect, Control, Rules, Snapshot, Watchdog};
+use fansentry_core::{Profile, ReadError, Reading, State};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 const INTERVAL: Duration = Duration::from_secs(2);
-use fansentry_sim::{Scenario, Simulator};
+use fansentry_sim::{Fault, Scenario, Simulator};
 use std::sync::mpsc;
 use std::thread;
+
+const NO_RULES: Rules = Rules {
+    conflict: || false,
+    rescue: || false,
+};
 
 fn start(
     connect: Connect,
@@ -16,10 +22,22 @@ fn start(
     Receiver<Snapshot>,
     thread::JoinHandle<()>,
 ) {
+    start_with(connect, past, NO_RULES)
+}
+
+fn start_with(
+    connect: Connect,
+    past: Vec<(Duration, Reading)>,
+    rules: Rules,
+) -> (
+    mpsc::Sender<Control>,
+    Receiver<Snapshot>,
+    thread::JoinHandle<()>,
+) {
     let (controls, queue) = mpsc::channel();
     let (output, snapshots) = mpsc::channel();
     let t = thread::spawn(move || {
-        run(connect, None, String::new, &past, queue, move |r| {
+        run(connect, None, String::new, &past, rules, queue, move |r| {
             let _ = output.send(r);
         })
     });
@@ -80,6 +98,194 @@ fn recent_past_counts_towards_a_stuck_fan() {
         snapshots.recv_timeout(DEADLINE).unwrap().state,
         State::Stuck
     );
+    drop(controls);
+    t.join().unwrap();
+}
+
+fn load() -> Connect {
+    Box::new(|| Ok(Box::new(Simulator::new(Scenario::Load))))
+}
+
+/// First snapshot that satisfies the condition.
+fn wait_for(snapshots: &Receiver<Snapshot>, found: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    for _ in 0..20 {
+        let r = snapshots.recv_timeout(DEADLINE).unwrap();
+        if found(&r) {
+            return r;
+        }
+    }
+    panic!("never happened");
+}
+
+#[test]
+fn a_chosen_mode_is_announced_and_then_confirmed() {
+    let (controls, snapshots, t) = start(load(), Vec::new());
+    assert!(snapshots.recv_timeout(DEADLINE).unwrap().modes.available);
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let r = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(r.modes.switching, Some(Mode::GMode));
+    let r = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert_eq!((r.modes.switching, r.modes.problem), (None, None));
+    assert_eq!(r.reading.profile, Some(Profile::GMode));
+    assert!(!r.modes.rescued);
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// Seen on the G15 5515: 0 RPM for about 6 s, with the fans running.
+#[test]
+fn false_zeros_after_a_switch_are_neither_shown_nor_an_alert() {
+    let (controls, snapshots, t) = start(load(), Vec::new());
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let first = wait_for(&snapshots, |r| r.settling);
+    assert_eq!((first.reading.cpu_rpm, first.reading.gpu_rpm), (None, None));
+    assert_eq!((first.state, first.problem), (State::Normal, None));
+    let after = wait_for(&snapshots, |r| {
+        assert_eq!(r.state, State::Normal);
+        !r.settling
+    });
+    assert_eq!(after.reading.cpu_rpm, Some(5_000));
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// A fan that really stopped must not hide behind a change of mode.
+#[test]
+fn zeros_that_stay_are_shown() {
+    let connect: Connect = Box::new(|| {
+        let mut s = Simulator::new(Scenario::GMode);
+        s.fault = Some(Fault::FansStop);
+        Ok(Box::new(s))
+    });
+    // Back to Balanced, with the CPU at 88 degrees.
+    let (controls, snapshots, t) = start(connect, Vec::new());
+    controls.send(Control::Switch(Mode::Balanced)).unwrap();
+    wait_for(&snapshots, |r| r.settling);
+    let r = wait_for(&snapshots, |r| !r.settling);
+    assert_eq!((r.reading.cpu_rpm, r.state), (Some(0), State::Suspected));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn no_command_while_alienware_command_center_runs() {
+    let rules = Rules {
+        conflict: || true,
+        ..NO_RULES
+    };
+    let (controls, snapshots, t) = start_with(load(), Vec::new(), rules);
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let r = wait_for(&snapshots, |r| r.modes.problem.is_some());
+    assert_eq!(r.modes.problem, Some(SwitchError::Conflict));
+    assert_eq!(r.reading.profile, Some(Profile::Balanced));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn an_untested_model_does_not_change_mode() {
+    let other: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::OtherModel))));
+    let (controls, snapshots, t) = start(other, Vec::new());
+    assert!(!snapshots.recv_timeout(DEADLINE).unwrap().modes.available);
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let r = wait_for(&snapshots, |r| r.modes.problem.is_some());
+    assert_eq!(r.modes.problem, Some(SwitchError::NotAvailable));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn nothing_is_sent_while_asleep() {
+    let (controls, snapshots, t) = start(load(), Vec::new());
+    snapshots.recv_timeout(DEADLINE).unwrap();
+    // The laptop starts to sleep right after the click.
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    controls.send(Control::Suspend).unwrap();
+    wait_for(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
+    let r = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(r.reading.profile, Some(Profile::Balanced));
+    assert_eq!(r.modes.problem, Some(SwitchError::NotConfirmed));
+    controls.send(Control::Switch(Mode::Balanced)).unwrap();
+    wait_for(&snapshots, |r| r.modes.switching == Some(Mode::Balanced));
+    assert!(snapshots.recv_timeout(INTERVAL * 2).is_err());
+    drop(controls);
+    t.join().unwrap();
+}
+
+fn stuck_past() -> Vec<(Duration, Reading)> {
+    let stuck = Reading {
+        cpu_c: Some(91),
+        cpu_rpm: Some(2_800),
+        ..Reading::default()
+    };
+    (1..=15)
+        .rev()
+        .map(|i| (INTERVAL * i, stuck.clone()))
+        .collect()
+}
+
+#[test]
+fn a_stuck_fan_turns_g_mode_on_only_with_permission() {
+    let stuck = || -> Connect { Box::new(|| Ok(Box::new(Simulator::new(Scenario::Stuck)))) };
+    let (controls, snapshots, t) = start(stuck(), stuck_past());
+    for _ in 0..3 {
+        let r = snapshots.recv_timeout(DEADLINE).unwrap();
+        assert_eq!((r.state, r.modes.switching), (State::Stuck, None));
+    }
+    drop(controls);
+    t.join().unwrap();
+
+    let rules = Rules {
+        rescue: || true,
+        ..NO_RULES
+    };
+    let (controls, snapshots, t) = start_with(stuck(), stuck_past(), rules);
+    // The alert comes first, and does not wait for the command.
+    let r = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(
+        (r.state, r.modes.switching),
+        (State::Stuck, Some(Mode::GMode))
+    );
+    let r = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert!(r.modes.rescued && r.reading.profile == Some(Profile::GMode));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_failed_rescue_is_not_repeated() {
+    let refuses: Connect = Box::new(|| {
+        let mut s = Simulator::new(Scenario::Stuck);
+        s.fault = Some(Fault::Refuses);
+        Ok(Box::new(s))
+    });
+    let rules = Rules {
+        rescue: || true,
+        ..NO_RULES
+    };
+    let (controls, snapshots, t) = start_with(refuses, stuck_past(), rules);
+    snapshots.recv_timeout(DEADLINE).unwrap();
+    for _ in 0..3 {
+        let r = snapshots.recv_timeout(DEADLINE).unwrap();
+        assert_eq!(r.modes.problem, Some(SwitchError::Refused));
+        assert_eq!((r.modes.switching, r.modes.rescued), (None, false));
+    }
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_fan_that_does_not_follow_g_mode_is_reported() {
+    let stays: Connect = Box::new(|| {
+        let mut s = Simulator::new(Scenario::Load);
+        s.fault = Some(Fault::FansStay);
+        Ok(Box::new(s))
+    });
+    let (controls, snapshots, t) = start(stays, Vec::new());
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let r = wait_for(&snapshots, |r| r.modes.problem.is_some());
+    assert_eq!(r.modes.problem, Some(SwitchError::FanDidNotFollow));
+    assert_eq!(r.reading.profile, Some(Profile::GMode));
     drop(controls);
     t.join().unwrap();
 }

@@ -3,6 +3,8 @@
 #   .\install.ps1 -Remove    removes the program (the history stays)
 # It does not touch the fans, AWCC or any service.
 param([switch]$Remove)
+# In the language of Windows, as the program does.
+function Get-Text($en, $pt, $es) { switch ((Get-UICulture).TwoLetterISOLanguageName) { 'pt' { $pt } 'es' { $es } default { $en } } }
 # Only Windows' own modules: a program of the same user could leave a false one in the user's folder.
 $env:PSModulePath = "$PSHOME\Modules"
 $ErrorActionPreference = 'Stop'
@@ -25,7 +27,12 @@ try {
         # Held open until the end: from here on nobody swaps them.
         $locks = @($programs | ForEach-Object { [IO.File]::Open((Join-Path $source $_), 'Open', 'Read', 'Read') })
     }
-    # Only closes copies of FanSentry itself.
+    # Only closes copies of FanSentry itself. First asks, as "Exit" does: it may be in the middle of a
+    # change of mode, or have the Windows power mode of a game to put back.
+    $open = @(Get-Process fansentry-tray, fansentry -ErrorAction SilentlyContinue)
+    foreach ($p in $open) { Start-Process "$env:SystemRoot\System32\taskkill.exe" "/PID $($p.Id)" -WindowStyle Hidden -Wait }
+    $limit = (Get-Date).AddSeconds(12)
+    while (($open | Where-Object { -not $_.HasExited }) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 200 }
     Get-Process fansentry-tray, fansentry -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep 1
     if ($Remove) {
@@ -33,18 +40,18 @@ try {
         Get-ScheduledTask -TaskName FanSentry -TaskPath '\' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
         foreach ($f in @($programs | ForEach-Object { Join-Path $target $_ }) + $shortcut) { if (Test-Path $f) { Remove-Item $f } }
         if ((Test-Path $target) -and -not (Get-ChildItem $target)) { Remove-Item $target }
-        Write-Host 'FanSentry removed.'
+        Write-Host (Get-Text 'FanSentry removed.' 'FanSentry removido.' 'FanSentry eliminado.')
     } else {
         New-Item -ItemType Directory -Force $target | Out-Null
         foreach ($f in $programs) { Copy-Item (Join-Path $source $f) (Join-Path $target $f) -Force }
         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut); $s.TargetPath = $tray; $s.Save()
         Start-Process $tray
-        Write-Host 'FanSentry installed. Its icon is in the tray, near the clock.'
+        Write-Host (Get-Text 'FanSentry installed. Its icon is in the tray, near the clock.' 'FanSentry instalado. O ícone fica na bandeja, perto do relógio.' 'FanSentry instalado. El icono está en la bandeja, cerca del reloj.')
     }
     Start-Sleep 3
 } catch {
-    Write-Host "It did not work: $_" -ForegroundColor Red
-    Read-Host 'Press Enter to close'
+    Write-Host "$(Get-Text 'It did not work:' 'Não funcionou:' 'No funcionó:') $_" -ForegroundColor Red
+    Read-Host (Get-Text 'Press Enter to close' 'Aperte Enter para fechar' 'Pulsa Enter para cerrar')
     exit 1
 } finally {
     $locks | ForEach-Object { $_.Dispose() }

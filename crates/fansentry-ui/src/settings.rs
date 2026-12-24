@@ -19,6 +19,7 @@ pub struct Actions {
     pub save_theme: fn(Theme),
     pub save_heat_limit: fn(Option<u8>),
     pub save_tray_number: fn(bool),
+    pub save_rescue: fn(bool),
 }
 
 /// Choices saved earlier.
@@ -26,6 +27,8 @@ pub struct Saved {
     pub theme: Theme,
     pub heat_limit: Option<u8>,
     pub tray_number: bool,
+    /// Turn G-Mode on when a fan gets stuck?
+    pub rescue: bool,
     /// Starts as the compact window, for a game.
     pub compact: bool,
 }
@@ -57,6 +60,7 @@ pub fn connect(
     window.set_dark(is_dark(saved.theme));
     window.set_heat(position(&HEAT_LIMITS, &saved.heat_limit));
     window.set_tray_number(saved.tray_number);
+    window.set_rescue(saved.rescue);
     window.set_startup(startup as i32);
     let choices = Rc::new(Choices {
         theme: Cell::new(saved.theme),
@@ -119,6 +123,16 @@ pub fn connect(
                 let on = !window.get_tray_number();
                 (actions.save_tray_number)(on);
                 window.set_tray_number(on);
+            }
+        }
+    });
+    window.on_rescue_clicked({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let on = !window.get_rescue();
+                (actions.save_rescue)(on);
+                window.set_rescue(on);
             }
         }
     });

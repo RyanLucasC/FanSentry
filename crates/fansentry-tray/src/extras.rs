@@ -23,8 +23,17 @@ const SLEPT: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 3;
 
+/// After waking up, the controller needs a moment before it gets the colors again.
+const REST: Duration = Duration::from_secs(3);
+
+pub enum Signal {
+    /// The laptop woke up.
+    Woke,
+    Stop,
+}
+
 pub struct Extras {
-    stop: Sender<()>,
+    signals: Sender<Signal>,
     thread: JoinHandle<()>,
     simulated: bool,
 }
@@ -36,7 +45,7 @@ impl Extras {
         simulated: bool,
         on_compact: impl Fn(bool) + Send + 'static,
     ) -> Extras {
-        let (stop, stopped) = channel();
+        let (signals, received) = channel();
         let thread = thread::spawn(move || {
             let mut games = Games::new(simulated);
             let mut keyboard = Keyboard::new(if simulated {
@@ -46,10 +55,17 @@ impl Extras {
             });
             let mut status = None;
             let (began, mut last, mut tick) = (Instant::now(), Instant::now(), 0u32);
-            while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
+            let mut woke = None;
+            loop {
+                let signal = received.recv_timeout(TICK);
                 let now = Instant::now();
+                match signal {
+                    Ok(Signal::Woke) => woke = Some(now),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                }
                 if now - last > SLEPT {
-                    keyboard.wake();
+                    woke = Some(now);
                 }
                 last = now;
                 if tick % GAME_TICKS == 0 {
@@ -58,6 +74,13 @@ impl Extras {
                     }
                 }
                 tick = tick.wrapping_add(1);
+                if let Some(at) = woke {
+                    if now - at < REST {
+                        continue;
+                    }
+                    woke = None;
+                    keyboard.wake();
+                }
 
                 let wanted = load_light_control().then(|| {
                     let saved = load_light().and_then(|text| Scene::from_text(&text));
@@ -78,15 +101,19 @@ impl Extras {
             games.end();
         });
         Extras {
-            stop,
+            signals,
             thread,
             simulated,
         }
     }
 
+    pub fn signals(&self) -> Sender<Signal> {
+        self.signals.clone()
+    }
+
     /// Puts back what a game changed. Does not wait for a keyboard that stopped replying.
     pub fn finish(self) {
-        let _ = self.stop.send(());
+        let _ = self.signals.send(Signal::Stop);
         let limit = Instant::now() + Duration::from_secs(3);
         while !self.thread.is_finished() && Instant::now() < limit {
             thread::sleep(Duration::from_millis(20));
