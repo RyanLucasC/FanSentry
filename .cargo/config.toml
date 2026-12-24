@@ -1,0 +1,11 @@
+# Proteções do executável. O FanSentry roda como administrador, então:
+# - DEPENDENTLOADFLAG:0x800: bibliotecas só da System32, nunca da pasta do programa;
+# - crt-static: não depende de vcruntime140.dll ao lado do .exe;
+# - control-flow-guard e CETCOMPAT: dificultam desviar a execução por falha de memória.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-Ctarget-feature=+crt-static",
+    "-Ccontrol-flow-guard",
+    "-Clink-arg=/DEPENDENTLOADFLAG:0x800",
+    "-Clink-arg=/CETCOMPAT",
+]

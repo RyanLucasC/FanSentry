@@ -1,0 +1,18 @@
+[package]
+name = "fansentry-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fansentry"
+path = "src/main.rs"
+
+[dependencies]
+fansentry-core = { path = "../fansentry-core" }
+fansentry-sim = { path = "../fansentry-sim" }
+fansentry-wmi = { path = "../fansentry-wmi" }
+
+[lints]
+workspace = true

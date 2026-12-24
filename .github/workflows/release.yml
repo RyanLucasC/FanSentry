@@ -1,0 +1,56 @@
+name: Download
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Sem cache aqui: o executável sai sempre de uma compilação limpa.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Conferir a versão
+        run: |
+          $versao = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$versao" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME e versão $versao não batem" }
+          "VERSAO=$versao" >> $env:GITHUB_ENV
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked
+      - name: Montar o pacote
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pasta = "dist/FanSentry-$env:VERSAO"
+          New-Item -ItemType Directory $pasta | Out-Null
+          Copy-Item target/release/fansentry-tray.exe, target/release/fansentry.exe, instalar.ps1, LICENSE, README.md $pasta
+          node .github/licencas.mjs "$pasta/LICENCAS-DE-TERCEIROS.txt"
+          if ($LASTEXITCODE) { throw 'licenças' }
+          & "$pasta/fansentry.exe" status --simular carga
+          if ($LASTEXITCODE) { throw 'o executável não rodou' }
+          $zip = "FanSentry-$env:VERSAO-windows-x64.zip"
+          Compress-Archive $pasta "dist/$zip"
+          "$((Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content dist/SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.zip
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip) dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --title "FanSentry $env:VERSAO" --notes-file .github/notas.md
+          if ($LASTEXITCODE) { throw 'release' }

@@ -1,0 +1,30 @@
+[package]
+name = "fansentry-tray"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fansentry-core = { path = "../fansentry-core" }
+fansentry-ui = { path = "../fansentry-ui" }
+fansentry-sim = { path = "../fansentry-sim" }
+fansentry-wmi = { path = "../fansentry-wmi" }
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Precisa de `unsafe` para falar com a bandeja do Windows. Não acessa o hardware.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
