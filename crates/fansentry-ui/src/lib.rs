@@ -4,8 +4,8 @@ use fansentry_core::monitor::{self, Connect, Control, Snapshot, Watchdog};
 use fansentry_core::{
     is_measured, recent, temperature, tr, trf, Language, Reading, State, Unit, VERSION,
 };
-use slint::{ComponentHandle, ModelRc, PlatformError, VecModel};
-use std::cell::Cell;
+use slint::{ComponentHandle, Model, ModelRc, PlatformError, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -73,12 +73,28 @@ pub fn open(
     window.set_measured(model.as_deref().is_some_and(is_measured));
     window.set_model(model.unwrap_or_default().into());
     window.set_simulated(simulated);
-    window.set_animated(animations_enabled());
+    let animated = animations_enabled();
+    window.set_animated(animated);
+    window.set_opening(if animated { 0 } else { 3 });
+    window.set_bars(ModelRc::new(VecModel::from(vec![0.0; BARS])));
     window.set_dots(ModelRc::new(VecModel::from(dots())));
 
     let past = history.map_or_else(Vec::new, |c| recent(&c, &timestamp(), PERIOD));
-    let mut series = Series::new(&past);
-    show(&window, &Snapshot::initial(), &series);
+    let series = Rc::new(RefCell::new(Series::new(&past)));
+    show(&window, &Snapshot::initial(), &series.borrow());
+    window.on_chart_hovered({
+        let (series, weak) = (Rc::clone(&series), window.as_weak());
+        move |at| {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let point = series.borrow().point(at);
+            let (x, y, note) = point.unwrap_or_default();
+            window.set_hover_x(x);
+            window.set_hover_y(y);
+            window.set_hover_note(note.into());
+        }
+    });
     // Old readings are for the chart, not for deciding whether the fan is stuck now.
     let current = past.last().is_some_and(|(age, _)| *age <= GAP);
     let for_detector = if current { past } else { Vec::new() };
@@ -149,15 +165,15 @@ pub fn open(
             }
             window.set_shown(!window.window().is_minimized());
             if switched.take() {
-                show(&window, &shown, &series);
+                show(&window, &shown, &series.borrow());
             }
             if let Some(r) = watchdog.check(Instant::now()) {
-                show(&window, &r, &series);
+                show(&window, &r, &series.borrow());
             }
             for r in snapshots.try_iter() {
                 watchdog.heard(Instant::now());
-                series.push(&r.reading);
-                show(&window, &r, &series);
+                series.borrow_mut().push(&r.reading);
+                show(&window, &r, &series.borrow());
                 shown = r;
             }
         },
@@ -191,7 +207,20 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Series) {
     window.set_cpu_speed(speed(l.cpu_rpm).into());
     window.set_gpu_speed(speed(l.gpu_rpm).into());
     window.set_chart(series.line().into());
-    window.set_bars(ModelRc::new(VecModel::from(series.bars())));
+    // The same rows, so that the bars grow instead of being replaced.
+    let (bars, rows) = (series.bars(), window.get_bars());
+    for (i, rpm) in bars.iter().enumerate() {
+        rows.set_row_data(i, rpm.map_or(0.0, bar_height));
+    }
+    let notes: Vec<SharedString> = bars
+        .iter()
+        .enumerate()
+        .map(|(i, rpm)| {
+            let seconds = (BARS - 1 - i) as u64 * PERIOD.as_secs() / BARS as u64;
+            format!("{}, {}", speed(*rpm), ago(seconds)).into()
+        })
+        .collect();
+    window.set_bar_notes(ModelRc::new(VecModel::from(notes)));
 }
 
 fn headline(r: &Snapshot) -> (&'static str, String) {
@@ -256,6 +285,20 @@ fn speed(rpm: Option<u16>) -> String {
     }
 }
 
+/// From 0 to 1. Zero is only for no reading, which hides the bar.
+fn bar_height(rpm: u16) -> f32 {
+    (f32::from(rpm) / SPEED_TOP).clamp(0.02, 1.0)
+}
+
+/// `5 min ago`.
+fn ago(seconds: u64) -> String {
+    match seconds {
+        0..30 => tr("now", "agora", "ahora").into(),
+        30..60 => trf!("{seconds} s ago", "há {seconds} s", "hace {seconds} s"),
+        _ => trf!("{} min ago", "há {} min", "hace {} min", seconds / 60),
+    }
+}
+
 /// Last 10 minutes of CPU temperature and fan speed.
 struct Series {
     began: Instant,
@@ -303,23 +346,50 @@ impl Series {
             };
             let linked = previous.is_some_and(|a| *t - a <= GAP);
             let x = self.position(*t, now).max(0.0) * 680.0;
-            let y = (100.0 - f32::from(*c)).clamp(0.0, 60.0) / 60.0 * 84.0;
+            let y = chart_y(*c);
             let _ = write!(d, "{}{x:.1} {y:.1}", if linked { 'L' } else { 'M' });
             previous = Some(*t);
         }
         d
     }
 
-    /// Last speed of each 30-second slice, from 0 to 1. Zero hides the bar.
-    fn bars(&self) -> Vec<f32> {
+    /// Reading closest to a position of the chart, from 0 to 1: its place in pixels and its text.
+    fn point(&self, at: f32) -> Option<(f32, f32, String)> {
         let now = self.now();
-        let mut c = vec![0.0; BARS];
+        let distance = |t: Duration| (self.position(t, now) - at).abs();
+        let (t, c) = self
+            .itens
+            .iter()
+            .filter_map(|(t, c, _)| Some((*t, (*c)?)))
+            .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)))?;
+        // Far from any reading there is nothing to say.
+        if distance(t) > GAP.as_secs_f32() / PERIOD.as_secs_f32() {
+            return None;
+        }
+        let x = self.position(t, now).max(0.0) * 680.0;
+        let note = format!(
+            "{}, {}",
+            temperature(c),
+            ago(now.saturating_sub(t).as_secs())
+        );
+        Some((x, chart_y(c), note))
+    }
+
+    /// Last speed of each 30-second slice.
+    fn bars(&self) -> Vec<Option<u16>> {
+        let now = self.now();
+        let mut c = vec![None; BARS];
         for (t, _, rpm) in &self.itens {
             let i = (self.position(*t, now).max(0.0) * BARS as f32) as usize;
-            c[i.min(BARS - 1)] = rpm.map_or(0.0, |r| (f32::from(r) / SPEED_TOP).clamp(0.02, 1.0));
+            c[i.min(BARS - 1)] = *rpm;
         }
         c
     }
+}
+
+/// Height in the drawing, which goes from 40 to 100 degrees in 84 pixels.
+fn chart_y(celsius: u8) -> f32 {
+    (100.0 - f32::from(celsius)).clamp(0.0, 60.0) / 60.0 * 84.0
 }
 
 /// Dial: 8 bands of dots. The lit one leads and the others fade behind it.
@@ -410,6 +480,17 @@ mod tests {
         assert_eq!(series.line().matches('M').count(), 3);
         assert_eq!(series.line().matches('L').count(), 1);
         let c = series.bars();
-        assert_eq!((c[0], c[5]), (1.0, 0.0));
+        assert_eq!((c[0], c[5]), (Some(5_200), None));
+        assert_eq!((bar_height(5_200), bar_height(0)), (1.0, 0.02));
+    }
+
+    #[test]
+    fn the_chart_tells_the_reading_under_the_mouse() {
+        let s = |t| Duration::from_secs(t);
+        let series = Series::new(&[(s(300), reading(70, 2_600)), (s(0), reading(100, 5_200))]);
+        let (x, y, note) = series.point(0.5).expect("there is a reading in the middle");
+        assert_eq!((x.round(), y), (340.0, 42.0));
+        assert!(note.starts_with("70") && note.contains('5'), "{note}");
+        assert_eq!(series.point(0.2), None);
     }
 }

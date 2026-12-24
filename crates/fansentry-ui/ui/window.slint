@@ -26,6 +26,14 @@ global Theme {
     out property <color> dot: dark ? #a4a7ab : #6d7074;
 }
 
+// Every animation follows the Windows option: with it off, changes are immediate.
+global Motion {
+    in property <bool> on;
+    out property <duration> fast: on ? 140ms : 0ms;
+    out property <duration> medium: on ? 260ms : 0ms;
+    out property <duration> slow: on ? 420ms : 0ms;
+}
+
 component Label inherits Text {
     color: Theme.text;
     font-size: 14px;
@@ -38,24 +46,39 @@ component Card inherits Rectangle {
 
 component Button inherits Rectangle {
     in property <string> text;
-    // The current one in a group of choices.
-    in property <bool> selected;
+    // Draws an arrow instead of the text, which stays for screen readers.
+    in property <bool> back;
     // Off for buttons covered by another page, so Tab does not reach them.
     in property <bool> reachable: true;
     callback activated;
-    width: label.preferred-width + 34px;
-    height: 34px;
-    border-radius: self.height / 2;
-    border-width: focus-area.has-focus ? 2px : 1px;
-    border-color: focus-area.has-focus ? Theme.text : Theme.control;
-    background: selected ? Theme.text : touch.has-hover ? Theme.raised : transparent;
-    animate background { duration: 160ms; }
+    property <float> press: touch.pressed ? 1 : 0;
+    animate press { duration: Motion.fast; easing: ease-out; }
+    width: back ? 36px : label.preferred-width + 34px;
+    height: back ? 36px : 34px;
     accessible-role: button;
     accessible-label: text;
-    accessible-checkable: selected;
-    accessible-checked: selected;
     accessible-action-default => { root.activated(); }
-    label := Label { text: root.text; color: root.selected ? Theme.page : Theme.text; }
+    Rectangle {
+        width: parent.width - root.press * 6px;
+        height: parent.height - root.press * 4px;
+        border-radius: self.height / 2;
+        border-width: focus-area.has-focus ? 2px : 1px;
+        border-color: focus-area.has-focus || touch.has-hover ? Theme.text : Theme.control;
+        background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+        animate background, border-color { duration: Motion.fast; }
+    }
+    label := Label { text: root.text; visible: !root.back; }
+    if root.back: Path {
+        // The arrow leans to where it leads.
+        x: (parent.width - self.width) / 2 - (touch.has-hover ? 3px : 1px);
+        width: 8px;
+        height: 14px;
+        viewbox-width: 8; viewbox-height: 14;
+        commands: "M7 1L1 7L7 13";
+        stroke: Theme.text;
+        stroke-width: 2px;
+        animate x { duration: Motion.fast; easing: ease-out; }
+    }
     focus-area := FocusScope {
         enabled: root.reachable;
         key-pressed(e) => {
@@ -66,25 +89,116 @@ component Button inherits Rectangle {
             reject
         }
     }
-    touch := TouchArea { clicked => { root.activated(); } }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.activated(); } }
+}
+
+// A few choices side by side. The highlight slides to the chosen one.
+component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    in property <length> cell;
+    in property <bool> reachable: true;
+    callback chosen(int);
+    width: options.length * cell + 6px;
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.raised;
+    Rectangle {
+        x: 3px + root.current * root.cell;
+        width: root.cell;
+        height: 30px;
+        border-radius: 15px;
+        background: Theme.text;
+        animate x { duration: Motion.medium; easing: ease-in-out; }
+    }
+    for name[i] in root.options: Rectangle {
+        x: 3px + i * root.cell;
+        width: root.cell;
+        height: 30px;
+        border-radius: 15px;
+        border-width: focus-area.has-focus ? 2px : 0px;
+        border-color: i == root.current ? Theme.gold-mark : Theme.text;
+        accessible-role: button;
+        accessible-label: name;
+        accessible-checkable: true;
+        accessible-checked: i == root.current;
+        accessible-action-default => { root.chosen(i); }
+        Label {
+            text: name;
+            color: i == root.current ? Theme.page : touch.has-hover ? Theme.text : Theme.muted;
+            animate color { duration: Motion.medium; }
+        }
+        focus-area := FocusScope {
+            enabled: root.reachable;
+            key-pressed(e) => {
+                if (e.text == Key.Return || e.text == Key.Space) {
+                    root.chosen(i);
+                    return accept;
+                }
+                reject
+            }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(i); } }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <string> label;
+    in property <bool> on;
+    in property <bool> reachable: true;
+    callback toggled;
+    width: 52px;
+    height: 30px;
+    border-radius: 15px;
+    border-width: focus-area.has-focus ? 2px : 0px;
+    border-color: Theme.text;
+    background: on ? Theme.gold-mark : Theme.control;
+    animate background { duration: Motion.medium; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.toggled(); }
+    Rectangle {
+        // It stretches a little while pressed, before crossing over.
+        width: touch.pressed ? 26px : 22px;
+        height: 22px;
+        x: root.on ? parent.width - self.width - 4px : 4px;
+        border-radius: 11px;
+        background: root.on ? #121314 : #ffffff;
+        animate x, width, background { duration: Motion.medium; easing: ease-in-out; }
+    }
+    focus-area := FocusScope {
+        enabled: root.reachable;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.toggled();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.toggled(); } }
 }
 
 // A card that starts closed and opens on click.
 component Question inherits Rectangle {
     in property <string> title;
     in property <string> answer;
+    in property <bool> reachable: true;
     property <bool> open;
     background: touch.has-hover ? Theme.raised : Theme.card;
     border-radius: 20px;
     border-width: focus-area.has-focus ? 2px : 0px;
     border-color: Theme.text;
-    animate background { duration: 160ms; }
+    animate background { duration: Motion.fast; }
     accessible-role: button;
     accessible-label: title + (open ? " " + answer : "");
     accessible-expandable: true;
     accessible-expanded: open;
     accessible-action-default => { root.open = !root.open; }
     focus-area := FocusScope {
+        enabled: root.reachable;
         key-pressed(e) => {
             if (e.text == Key.Return || e.text == Key.Space) {
                 root.open = !root.open;
@@ -93,35 +207,72 @@ component Question inherits Rectangle {
             reject
         }
     }
-    touch := TouchArea { clicked => { root.open = !root.open; } }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.open = !root.open; } }
     VerticalLayout {
         padding: 16px;
         padding-left: 20px;
         padding-right: 20px;
-        spacing: 8px;
         HorizontalLayout {
-            alignment: space-between;
-            Label { text: root.title; font-weight: 600; }
-            Label { text: root.open ? "–" : "+"; color: Theme.muted; }
+            Label { text: root.title; font-weight: 600; horizontal-stretch: 1; }
+            // The plus becomes a minus when its vertical stroke closes.
+            Rectangle {
+                width: 12px;
+                Rectangle { width: 12px; height: 2px; background: Theme.muted; }
+                Rectangle {
+                    width: 2px;
+                    height: root.open ? 0px : 12px;
+                    background: Theme.muted;
+                    animate height { duration: Motion.medium; easing: ease-in-out; }
+                }
+            }
         }
-        if root.open: Label { text: root.answer; color: Theme.muted; wrap: word-wrap; }
+        Rectangle {
+            height: root.open ? text.preferred-height + 8px : 0px;
+            clip: true;
+            animate height { duration: Motion.medium; easing: ease-in-out; }
+            text := Label {
+                y: 8px;
+                width: parent.width;
+                text: root.answer;
+                color: Theme.muted;
+                wrap: word-wrap;
+                opacity: root.open ? 1 : 0;
+                animate opacity { duration: Motion.medium; }
+            }
+        }
     }
 }
 
 component Mark inherits Rectangle {
+    // The two pieces arrive one after the other, like moving air.
+    in property <bool> arrived: true;
     width: 26px;
     height: 26px;
     accessible-role: image;
     accessible-label: "FanSentry";
     Path {
+        x: root.arrived ? 0px : -1.1 * root.width;
+        y: root.arrived ? 0px : 0.4 * root.height;
+        width: root.width;
+        height: root.height;
+        opacity: root.arrived ? 1 : 0;
         viewbox-width: 64; viewbox-height: 64;
         fill: Theme.text;
         commands: "M63 7H33C19 7 14.5 15 11.5 26L2 58C12 41 19 23 35 23H48Z";
+        animate x, y { duration: Motion.on ? 620ms : 0ms; easing: ease-out-quint; }
+        animate opacity { duration: Motion.medium; }
     }
     Path {
+        x: root.arrived ? 0px : -1.5 * root.width;
+        y: root.arrived ? 0px : 0.55 * root.height;
+        width: root.width;
+        height: root.height;
+        opacity: root.arrived ? 1 : 0;
         viewbox-width: 64; viewbox-height: 64;
         fill: Theme.gold-mark;
         commands: "M54 29H38C27 29 21 38 13 57C23 48 30 44 38 44H41Z";
+        animate x, y { delay: Motion.on ? 140ms : 0ms; duration: Motion.on ? 700ms : 0ms; easing: ease-out-quint; }
+        animate opacity { delay: Motion.on ? 140ms : 0ms; duration: Motion.medium; }
     }
 }
 
@@ -164,8 +315,16 @@ export component MainWindow inherits Window {
     in property <[Dot]> dots;
     in property <[float]> bars;
     in property <string> chart;
-    in property <bool> animated;
+    in property <bool> animated <=> Motion.on;
     in property <bool> shown: true;
+    in property <[string]> bar-notes;
+    // Point of the chart under the mouse, in pixels, and what it says.
+    in property <length> hover-x;
+    in property <length> hover-y;
+    in property <string> hover-note;
+    callback chart-hovered(float);
+    // Opening: 0 nothing yet; 1 the logo arrives; 2 it goes to its place; 3 done.
+    in-out property <int> opening: 3;
     in property <int> unit;
     in property <[int]> scale: [100, 70, 40];
     in property <string> model;
@@ -185,9 +344,12 @@ export component MainWindow inherits Window {
     // The alert is on the home page: never leave it covered by another one.
     changed stuck => {
         if (root.stuck) {
+            root.opening = 3;
             root.page = Page.home;
         }
     }
+    changed page => { keys.focus(); }
+    animate lit-color { duration: Motion.slow; }
     property <color> lit-color: stuck ? Theme.alert : cpu-rpm < 0 ? Theme.dot : Theme.gold;
 
     title: window-title;
@@ -195,12 +357,38 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI Variable";
     width: 800px;
     height: 644px;
+    forward-focus: keys;
 
-    // 25 frames per second are enough for a slow spin and cost little.
+    // 25 frames per second are enough for a slow spin and cost little. The opening is faster and short.
     Timer {
-        interval: 40ms;
-        running: root.animated && root.shown && root.page == Page.home && root.cpu-rpm > 0;
-        triggered => { root.spin = mod(root.spin + 1.6deg * root.cpu-rpm / 1700, 360deg); }
+        interval: root.opening < 3 ? 16ms : 40ms;
+        running: root.animated && root.shown && (root.opening < 3 || (root.page == Page.home && root.cpu-rpm > 0));
+        triggered => {
+            root.spin = mod(root.spin + (root.opening < 3 ? 1.7deg : 1.6deg * root.cpu-rpm / 1700), 360deg);
+        }
+    }
+    Timer {
+        interval: root.opening == 0 ? 80ms : root.opening == 1 ? 1200ms : 760ms;
+        running: root.opening < 3;
+        triggered => { root.opening += 1; }
+    }
+
+    keys := FocusScope {
+    focus-on-tab-navigation: false;
+    capture-key-pressed(e) => {
+        // Any key skips the opening.
+        if (root.opening < 3) {
+            root.opening = 3;
+            return accept;
+        }
+        reject
+    }
+    key-pressed(e) => {
+        if (e.text == Key.Escape && root.page != Page.home) {
+            root.page = Page.home;
+            return accept;
+        }
+        reject
     }
 
     VerticalLayout {
@@ -214,7 +402,8 @@ export component MainWindow inherits Window {
             spacing: 16px;
             VerticalLayout {
                 alignment: center;
-                Mark { }
+                // During the opening, the large logo flies to this spot.
+                Mark { opacity: root.opening == 3 ? 1 : 0; }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -244,7 +433,12 @@ export component MainWindow inherits Window {
         }
 
         if root.stuck: Rectangle {
-            height: 160px;
+            property <bool> arrived;
+            init => { self.arrived = true; }
+            height: arrived ? 160px : 0px;
+            opacity: arrived ? 1 : 0;
+            clip: true;
+            animate height, opacity { duration: Motion.slow; easing: ease-out; }
             border-radius: 20px;
             background: Theme.alert-page;
             accessible-role: text;
@@ -267,6 +461,7 @@ export component MainWindow inherits Window {
             Card {
                 width: 392px;
                 for p in root.dots: Rectangle {
+                    visible: root.opening == 3;
                     property <angle> a: p.degrees * 1deg + root.spin;
                     width: p.size * 2px;
                     height: self.width;
@@ -286,7 +481,9 @@ export component MainWindow inherits Window {
                 spacing: 14px;
                 horizontal-stretch: 1;
                 Card {
-                    vertical-stretch: 1;
+                    height: 151px;
+                    opacity: root.opening < 2 ? 0 : 1;
+                    animate opacity { delay: Motion.on ? 160ms : 0ms; duration: Motion.slow; }
                     VerticalLayout {
                         padding: 20px;
                         alignment: space-between;
@@ -299,16 +496,23 @@ export component MainWindow inherits Window {
                     }
                 }
                 Card {
-                    vertical-stretch: 1;
+                    height: 151px;
+                    opacity: root.opening < 2 ? 0 : 1;
+                    animate opacity { delay: Motion.on ? 260ms : 0ms; duration: Motion.slow; }
                     accessible-role: image;
                     accessible-label: Lang.t("CPU fan over the last 10 minutes. Now: ", "Ventoinha da CPU nos últimos 10 minutos. Agora: ", "Ventilador de la CPU en los últimos 10 minutos. Ahora: ") + root.cpu-speed;
                     VerticalLayout {
+                        // Outside the size of the card: the text depends on the bar under the mouse.
+                        y: 0;
                         padding: 20px;
                         spacing: 2px;
                         Label { text: Lang.t("CPU fan", "Ventoinha da CPU", "Ventilador de la CPU"); font-weight: 600; }
-                        Label { text: Lang.t("Speed over the last 10 minutes", "Rotação nos últimos 10 minutos", "Velocidad en los últimos 10 minutos"); font-size: 12px; color: Theme.faint; }
-                        Rectangle {
+                        Label { text: bars-area.over >= 0 ? root.bar-notes[bars-area.over] : Lang.t("Speed over the last 10 minutes", "Rotação nos últimos 10 minutos", "Velocidad en los últimos 10 minutos"); font-size: 12px; color: Theme.faint; }
+                        bars-area := Rectangle {
                             vertical-stretch: 1;
+                            property <int> nearest: clamp(round((bars-touch.mouse-x - 2.5px) / (self.width - 5px) * 19), 0, 19);
+                            // Bar under the mouse, if it has a reading.
+                            out property <int> over: bars-touch.has-hover && root.bars[nearest] > 0 ? nearest : -1;
                             for v[i] in root.bars: Rectangle {
                                 x: i * (parent.width - 5px) / 19;
                                 width: 5px;
@@ -316,8 +520,11 @@ export component MainWindow inherits Window {
                                 y: parent.height - self.height;
                                 visible: v > 0;
                                 border-radius: 2.5px;
-                                background: i == 19 ? root.lit-color : Theme.dot.with-alpha(0.55);
+                                background: i == 19 ? root.lit-color : Theme.dot.with-alpha(i == bars-area.over ? 1 : 0.55);
+                                animate height { duration: Motion.slow; easing: ease-out; }
+                                animate background { duration: Motion.fast; }
                             }
+                            bars-touch := TouchArea { }
                         }
                     }
                 }
@@ -326,6 +533,8 @@ export component MainWindow inherits Window {
 
         if !root.stuck: Card {
             height: 160px;
+            opacity: root.opening < 2 ? 0 : 1;
+            animate opacity { delay: Motion.on ? 360ms : 0ms; duration: Motion.slow; }
             accessible-role: image;
             accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
             Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
@@ -338,13 +547,47 @@ export component MainWindow inherits Window {
                 Label { x: 0; y: -8px; text: t + "°"; font-size: 11px; color: Theme.faint; }
                 Rectangle { x: 36px; width: 680px; background: Theme.line; }
             }
-            Path {
+            // Opens from left to right, once.
+            Rectangle {
+                x: 56px; y: 42px;
+                width: root.opening < 2 ? 0px : 684px;
+                height: 92px;
+                clip: true;
+                animate width { delay: Motion.on ? 420ms : 0ms; duration: Motion.on ? 900ms : 0ms; easing: ease-in-out; }
+                Path {
+                    x: 0; y: 4px;
+                    width: 680px; height: 84px;
+                    viewbox-width: 680; viewbox-height: 84;
+                    commands: root.chart;
+                    stroke: Theme.text;
+                    stroke-width: 2px;
+                }
+            }
+            if chart-touch.has-hover && root.hover-note != "": Rectangle {
                 x: 56px; y: 46px;
                 width: 680px; height: 84px;
-                viewbox-width: 680; viewbox-height: 84;
-                commands: root.chart;
-                stroke: Theme.text;
-                stroke-width: 2px;
+                Rectangle { x: root.hover-x; width: 1px; background: Theme.control; }
+                Rectangle {
+                    x: root.hover-x - 4px; y: root.hover-y - 4px;
+                    width: 9px; height: 9px;
+                    border-radius: 4.5px;
+                    background: Theme.gold;
+                }
+                Rectangle {
+                    // Beside the point, on the side with room.
+                    x: root.hover-x > 480px ? root.hover-x - self.width - 12px : root.hover-x + 12px;
+                    y: clamp(root.hover-y - 14px, 0px, 56px);
+                    width: note.preferred-width + 24px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: Theme.raised;
+                    note := Label { text: root.hover-note; font-size: 12px; }
+                }
+            }
+            chart-touch := TouchArea {
+                x: 56px; y: 40px;
+                width: 680px; height: 96px;
+                changed mouse-x => { root.chart-hovered(self.mouse-x / self.width); }
             }
             Label { x: 56px; y: 136px; text: Lang.t("10 min ago", "10 min atrás", "hace 10 min"); font-size: 11px; color: Theme.faint; }
             Label { x: parent.width - self.width - 20px; y: 136px; text: Lang.t("now", "agora", "ahora"); font-size: 11px; color: Theme.faint; }
@@ -359,16 +602,31 @@ export component MainWindow inherits Window {
         }
     }
 
-    if root.page == Page.settings: Rectangle {
+    Rectangle {
+        property <bool> active: root.page == Page.settings;
+        x: active || !Motion.on ? 0px : 32px;
+        opacity: active ? 1 : 0;
+        visible: self.opacity > 0;
         background: Theme.page;
-        TouchArea { }
+        animate x { duration: Motion.medium; easing: ease-out-quint; }
+        animate opacity { duration: Motion.medium; easing: ease-out; }
+        TouchArea { enabled: parent.active; }
         VerticalLayout {
             padding: 22px;
             padding-bottom: 14px;
-            spacing: 10px;
-            Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; height: 52px; vertical-alignment: center; }
+            spacing: 14px;
+            alignment: start;
             HorizontalLayout {
-                spacing: 10px;
+                height: 52px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    Button { back: true; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.settings; activated => { root.page = Page.home; } }
+                }
+                Label { text: Lang.t("Settings", "Configurações", "Configuración"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 14px;
             Card {
                 horizontal-stretch: 1;
                 VerticalLayout {
@@ -379,11 +637,7 @@ export component MainWindow inherits Window {
                         alignment: start;
                         spacing: 10px;
                         // Each language by its own name, for whoever does not understand the current one.
-                        for name[i] in ["English", "Português", "Español"]: Button {
-                            text: name;
-                            selected: Lang.id == i;
-                            activated => { root.language-clicked(i); }
-                        }
+                        Choice { options: ["English", "Português", "Español"]; current: Lang.id; cell: 104px; reachable: root.page == Page.settings; chosen(i) => { root.language-clicked(i); } }
                     }
                 }
             }
@@ -396,11 +650,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             alignment: start;
                             spacing: 10px;
-                            for name[i] in ["°C", "°F"]: Button {
-                                text: name;
-                                selected: root.unit == i;
-                                activated => { root.unit-clicked(i); }
-                            }
+                            Choice { options: ["°C", "°F"]; current: root.unit; cell: 64px; reachable: root.page == Page.settings; chosen(i) => { root.unit-clicked(i); } }
                         }
                     }
                 }
@@ -417,7 +667,7 @@ export component MainWindow inherits Window {
                     }
                     VerticalLayout {
                         alignment: center;
-                        Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); activated => { root.history-clicked(); } }
+                        Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); reachable: root.page == Page.settings; activated => { root.history-clicked(); } }
                     }
                 }
             }
@@ -436,42 +686,90 @@ export component MainWindow inherits Window {
                     }
                     if root.startup != 0: VerticalLayout {
                         alignment: center;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Button { text: Lang.t("Off", "Desligado", "Desactivado"); selected: root.startup == 1; activated => { root.startup-clicked(false); } }
-                            Button { text: Lang.t("On", "Ligado", "Activado"); selected: root.startup == 2; activated => { root.startup-clicked(true); } }
-                        }
+                        Toggle { label: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); on: root.startup == 2; reachable: root.page == Page.settings; toggled => { root.startup-clicked(root.startup != 2); } }
                     }
                 }
             }
             Question {
+                reachable: root.page == Page.settings;
                 title: Lang.t("What if a fan does not speed up?", "E se uma ventoinha não acelerar?", "¿Y si un ventilador no acelera?");
                 answer: Lang.t("FanSentry warns you if the CPU stays hot with a slow fan for 20 seconds. Save your work, shut down, unplug the charger and hold the power button for 30 seconds.", "O FanSentry avisa se o processador ficar quente com a ventoinha lenta por 20 segundos. Salve seu trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "FanSentry te avisa si el procesador sigue caliente con el ventilador lento durante 20 segundos. Guarda tu trabajo, apaga, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.");
-            }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                height: 34px;
-                alignment: end;
-                Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } }
             }
         }
     }
 
-    if root.page == Page.about: Rectangle {
+    Rectangle {
+        property <bool> active: root.page == Page.about;
+        x: active || !Motion.on ? 0px : 32px;
+        opacity: active ? 1 : 0;
+        visible: self.opacity > 0;
         background: Theme.page;
-        TouchArea { }
+        animate x { duration: Motion.medium; easing: ease-out-quint; }
+        animate opacity { duration: Motion.medium; easing: ease-out; }
+        TouchArea { enabled: parent.active; }
         VerticalLayout {
-            alignment: center;
-            spacing: 12px;
-            HorizontalLayout { alignment: center; Mark { } }
-            Label { text: "FanSentry " + root.version; font-size: 28px; font-weight: 350; horizontal-alignment: center; }
-            Label { text: Lang.t("Temperature and fan monitor for Dell G and Alienware.\nTested on the Dell G15 5515. Unofficial project. MIT license.", "Monitor de temperatura e ventoinhas para Dell G e Alienware.\nTestado no Dell G15 5515. Projeto não oficial. Licença MIT.", "Monitor de temperatura y ventiladores para Dell G y Alienware.\nProbado en el Dell G15 5515. Proyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
-            Label {
-                text: root.simulated ? Lang.t("Simulated laptop, with made-up numbers.", "Notebook simulado, com números inventados.", "Portátil simulado, con números inventados.") : root.model == "" ? Lang.t("This laptop did not report its model.", "Este notebook não informou o modelo.", "Este portátil no informó su modelo.") : root.measured ? Lang.t("Your laptop: ", "Seu notebook: ", "Tu portátil: ") + root.model + "." : Lang.t("Not tested yet on your laptop: ", "Ainda não testado no seu notebook: ", "Aún no probado en tu portátil: ") + root.model + ".";
-                horizontal-alignment: center;
+            padding: 22px;
+            spacing: 14px;
+            HorizontalLayout {
+                height: 52px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    Button { back: true; text: Lang.t("Back", "Voltar", "Volver"); reachable: root.page == Page.about; activated => { root.page = Page.home; } }
+                }
+                Label { text: Lang.t("About", "Sobre", "Acerca de"); font-size: 26px; font-weight: 350; horizontal-stretch: 1; vertical-alignment: center; }
+            }
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 14px;
+                HorizontalLayout { alignment: center; Mark { width: 112px; height: 112px; arrived: root.page == Page.about; } }
+                Label { text: "FanSentry " + root.version; font-size: 28px; font-weight: 350; horizontal-alignment: center; }
+                Label { text: Lang.t("Unofficial project. MIT license.", "Projeto não oficial. Licença MIT.", "Proyecto no oficial. Licencia MIT."); color: Theme.muted; horizontal-alignment: center; }
+                Label {
+                    text: root.simulated ? Lang.t("Simulated laptop, with made-up numbers.", "Notebook simulado, com números inventados.", "Portátil simulado, con números inventados.") : root.model == "" ? Lang.t("This laptop did not report its model.", "Este notebook não informou o modelo.", "Este portátil no informó su modelo.") : root.measured ? Lang.t("Your laptop: ", "Seu notebook: ", "Tu portátil: ") + root.model + "." : Lang.t("Not tested yet on your laptop: ", "Ainda não testado no seu notebook: ", "Aún no probado en tu portátil: ") + root.model + ".";
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout { padding-top: 12px; alignment: center; Button { text: Lang.t("See new versions", "Ver versões novas", "Ver versiones nuevas"); reachable: root.page == Page.about; activated => { root.releases-clicked(); } } }
             }
             HorizontalLayout { alignment: center; AboutSlint { width: 220px; height: 130px; } }
-            HorizontalLayout { alignment: center; spacing: 10px; Button { text: Lang.t("See new versions", "Ver versões novas", "Ver versiones nuevas"); activated => { root.releases-clicked(); } } Button { text: Lang.t("Back", "Voltar", "Volver"); activated => { root.page = Page.home; } } }
         }
+    }
+
+    // Opening: the dots of the dial spread out around the logo, and then each one goes to its place.
+    if root.opening < 3: Rectangle {
+        property <bool> leaving: root.opening == 2;
+        property <float> reach: root.opening == 0 ? 0.5 : leaving ? 1 : 2.05;
+        property <length> center-x: leaving ? 218px : 400px;
+        property <length> center-y: leaving ? 246px : 322px;
+        property <length> logo: leaving ? 26px : 190px;
+        property <float> strength: root.opening == 0 ? 0 : 1;
+        animate reach { duration: leaving ? 680ms : 1000ms; easing: leaving ? ease-in-out : ease-out-quint; }
+        animate center-x, center-y, logo { duration: 680ms; easing: ease-in-out; }
+        animate strength { duration: 500ms; }
+        Rectangle {
+            background: Theme.page;
+            opacity: parent.leaving ? 0 : 1;
+            animate opacity { delay: 320ms; duration: 400ms; }
+        }
+        for p in root.dots: Rectangle {
+            property <angle> a: p.degrees * 1deg + root.spin;
+            width: p.size * 2px * (0.4 + 0.6 * reach);
+            height: self.width;
+            border-radius: self.width / 2;
+            x: center-x + p.radius * 1px * reach * cos(self.a) - self.width / 2;
+            y: center-y + p.radius * 1px * reach * sin(self.a) - self.height / 2;
+            background: (p.lit ? (leaving ? root.lit-color : Theme.gold) : Theme.dot).with-alpha(p.strength * strength);
+        }
+        Mark {
+            arrived: root.opening > 0;
+            width: logo;
+            height: logo;
+            x: parent.leaving ? 22px : (parent.width - self.width) / 2;
+            y: parent.leaving ? 35px : (parent.height - self.height) / 2;
+            animate x, y { duration: 680ms; easing: ease-in-out; }
+        }
+        TouchArea { clicked => { root.opening = 3; } }
+    }
     }
 }
