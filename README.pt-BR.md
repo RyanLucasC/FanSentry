@@ -34,7 +34,7 @@ O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz
 ## O que faz
 
 - **Equilibrado ou G-Mode:** um clique na janela ou no menu perto do relógio. Só no Dell G15 5515.
-- **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel.
+- **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel. Depois de algumas semanas, ele também diz se o notebook está esquentando mais que antes no mesmo esforço, sinal de que pode precisar de limpeza.
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
 - **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
@@ -42,7 +42,7 @@ O programa oficial da Dell para esses notebooks, o Alienware Command Center, faz
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 
-**O modo só muda quando você escolhe.** Cada troca é conferida, e uma falha aparece na tela. A troca foi testada uma vez no G15 5515 real, em 24 de dezembro de 2026, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
+**O modo só muda quando você escolhe, exceto para ajudar uma ventoinha do processador parada.** Dá para desligar isso em Configurações. Cada troca é conferida, e uma falha aparece na tela. A troca foi testada duas vezes no G15 5515 real, em 24 de dezembro de 2026, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
 
 Os dois modos são do próprio notebook, que continua comandando as ventoinhas mesmo se o FanSentry fechar. O FanSentry nunca define a rotação por conta própria. Não usa internet, não coleta dados e não instala driver.
 
@@ -72,9 +72,15 @@ No G15 5515, se o processador ficar a 85 °C ou mais, com a ventoinha dele abaix
 
 Em outros modelos, o limite é 40% da rotação máxima informada pelo notebook. Nos perfis silenciosos, é 1.000 RPM. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
 
-Esse aviso foi testado em simulação, não com uma ventoinha travada de verdade. No G15 5515 ele também apareceu em uso pesado, quando o Equilibrado levou até 3 minutos para acelerar a ventoinha, e sumiu sozinho. A ventoinha da placa de vídeo é mostrada, mas ainda não gera esse aviso. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
+No G15 5515, as ventoinhas podem parar sozinhas no Equilibrado: isso aconteceu no notebook do mantenedor depois de ligar, e [outros donos relatam](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) ventoinhas que só voltam depois de ligar e desligar o G-Mode. Em 4 horas e meia com o Alienware Command Center no perfil Personalizado elas não pararam. Se ele funciona para você, continue com ele. Se qualquer uma das ventoinhas ficar em 0 RPM por 6 segundos, mesmo com o processador frio, o FanSentry reenvia o Equilibrado e, se não bastar, liga o G-Mode. O G-Mode então fica ligado até você escolher o Equilibrado. A 75 °C ou mais, 10 segundos em 0 RPM também geram o aviso. Isso só acontece no Equilibrado, vem ligado de fábrica e pode ser desligado em Configurações. No notebook do mantenedor, o G-Mode fez as duas ventoinhas voltarem em uns 6 segundos, duas vezes. Reenviar o Equilibrado não ajudou na única vez em que isso foi visto.
 
-Uma opção em Configurações, desligada de fábrica, liga o G-Mode uma vez quando isso acontece com a ventoinha do processador. Ela só foi testada em simulação. Ainda não se sabe se isso solta uma ventoinha travada no G15 5515.
+**Último recurso:** no G15 5515, se uma ventoinha ficar em 0 RPM por 45 segundos com o notebook a 75 °C ou mais, ou se o processador ficar a 98 °C ou mais por 10 segundos, o FanSentry abre a janela, conta 60 segundos e **hiberna o notebook**, o que guarda tudo o que está aberto. Dá para cancelar, e a opção pode ser desligada em Configurações. Se o problema passar, a contagem para sozinha. A hibernação de verdade ainda não foi testada.
+
+No G15 5515, esse aviso apareceu em uso pesado, quando o Equilibrado levou até 3 minutos para acelerar a ventoinha, e sumiu sozinho. A ventoinha da placa de vídeo só gera aviso quando para: ninguém mediu ainda a partir de que rotação ela está lenta demais. Para ver como é, rode `fansentry-tray.exe --simulate stuck` e espere 20 segundos.
+
+No G15 5515, se o processador ficar acima de 90 °C por 10 segundos no Equilibrado, o FanSentry liga o G-Mode para esfriar e volta ao Equilibrado quando ele ficar em 70 °C ou menos por 30 segundos. Ele nunca desliga um G-Mode que você escolheu. Se você voltar ao Equilibrado com o processador ainda quente, ele espera esfriar até 80 °C antes de agir de novo. Se você fechar o FanSentry no meio, o G-Mode continua ligado. Isso vem ligado de fábrica e pode ser desligado em Configurações. A volta em 70 °C só foi testada em simulação.
+
+Outra opção em Configurações, ligada de fábrica, liga o G-Mode quando o aviso é de ventoinha do processador lenta e volta ao Equilibrado da mesma forma. No notebook do mantenedor, a ventoinha acelerou todas as vezes, em uns 10 segundos.
 
 </details>
 
@@ -129,7 +135,7 @@ O simulador funciona em qualquer PC com Windows 11, sem administrador:
 .\fansentry-tray.exe --simulate load
 ```
 
-Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `silent` (sem resposta), `faulty` (números sem sentido), `other-model` (outro modelo) e `mode-fails` (a troca de modo falha). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
+Situações disponíveis: `idle` (parado), `load` (carga), `g-mode`, `stuck` (ventoinha travada), `stopped` (ventoinha parada), `gpu-stopped` (só a da placa de vídeo parada), `emergency` (emergência, que nunca hiberna de verdade), `hot` (quente demais), `silent` (sem resposta), `faulty` (números sem sentido), `other-model` (outro modelo) e `mode-fails` (a troca de modo falha). Com `--lang pt`, `--lang en` ou `--lang es`, você escolhe o idioma só daquela vez.
 
 ## Usar no terminal
 

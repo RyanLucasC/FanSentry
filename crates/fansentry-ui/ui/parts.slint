@@ -83,7 +83,7 @@ export component Button inherits Rectangle {
         enabled: root.reachable;
         key-pressed(e) => {
             if (e.text == Key.Return || e.text == Key.Space) {
-                root.activated();
+                if (!e.repeat) { root.activated(); }
                 return accept;
             }
             reject
@@ -140,7 +140,7 @@ export component Choice inherits Rectangle {
             enabled: root.reachable;
             key-pressed(e) => {
                 if (e.text == Key.Return || e.text == Key.Space) {
-                    root.chosen(i);
+                    if (!e.repeat) { root.chosen(i); }
                     return accept;
                 }
                 reject
@@ -181,7 +181,7 @@ export component Toggle inherits Rectangle {
         enabled: root.reachable;
         key-pressed(e) => {
             if (e.text == Key.Return || e.text == Key.Space) {
-                root.toggled();
+                if (!e.repeat) { root.toggled(); }
                 return accept;
             }
             reject

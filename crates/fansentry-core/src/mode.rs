@@ -157,6 +157,12 @@ pub struct ModeStatus {
     pub problem: Option<SwitchError>,
     /// FanSentry itself turned G-Mode on, because of a stuck fan.
     pub rescued: bool,
+    /// FanSentry itself sent Balanced again, because the CPU fan had stopped.
+    pub restarted: bool,
+    /// FanSentry itself turned G-Mode on to cool a hot CPU, and will go back to Balanced.
+    pub cooling: bool,
+    /// Seconds until the laptop hibernates, in an emergency. Zero means now.
+    pub hibernating: Option<u8>,
 }
 
 impl ModeStatus {
@@ -169,7 +175,13 @@ impl ModeStatus {
                 .iter()
                 .position(|e| Some(*e) == self.problem),
         );
-        u32::from(self.available) | switching << 1 | problem << 4 | u32::from(self.rescued) << 8
+        u32::from(self.available)
+            | switching << 1
+            | problem << 4
+            | u32::from(self.rescued) << 8
+            | u32::from(self.restarted) << 9
+            | u32::from(self.cooling) << 10
+            | self.hibernating.map_or(0, |s| u32::from(s) + 1) << 11
     }
 
     pub fn from_code(code: u32) -> ModeStatus {
@@ -179,6 +191,9 @@ impl ModeStatus {
             switching: at(1, 0b111).and_then(|i| Mode::ALL.get(i).copied()),
             problem: at(4, 0b1111).and_then(|i| SwitchError::ALL.get(i).copied()),
             rescued: code >> 8 & 1 != 0,
+            restarted: code >> 9 & 1 != 0,
+            cooling: code >> 10 & 1 != 0,
+            hibernating: at(11, 0xFF).map(|s| s as u8),
         }
     }
 }
@@ -194,21 +209,32 @@ pub fn switch(
     pause: &mut dyn FnMut(Duration) -> bool,
 ) -> Result<(), SwitchError> {
     let mut sent = false;
-    let result = go(source, balanced, mode, pause, &mut sent);
+    let result = go(source, balanced, mode, false, pause, &mut sent);
     match (mode, result) {
         // An interface that does not reply is left alone, and so is a mode nobody touched.
         (Mode::GMode, Err(e)) if sent && e != SwitchError::NoReply => {
-            let _ = go(source, balanced, Mode::Balanced, pause, &mut sent);
+            let _ = go(source, balanced, Mode::Balanced, false, pause, &mut sent);
             Err(e)
         }
         (_, result) => result,
     }
 }
 
+/// Sends Balanced again to a laptop that is already in it, for a fan that stopped turning.
+/// The confirmation only says the mode is right. Whether the fan turns is for the next readings.
+pub fn refresh(
+    source: &mut dyn Source,
+    balanced: Balanced,
+    pause: &mut dyn FnMut(Duration) -> bool,
+) -> Result<(), SwitchError> {
+    go(source, balanced, Mode::Balanced, true, pause, &mut false)
+}
+
 fn go(
     source: &mut dyn Source,
     Balanced(balanced): Balanced,
     mode: Mode,
+    again: bool,
     pause: &mut dyn FnMut(Duration) -> bool,
     sent: &mut bool,
 ) -> Result<(), SwitchError> {
@@ -231,7 +257,7 @@ fn go(
         send(source, Command::ToggleGameShift, pause)?;
         confirm(source, Query::GMode, shift, pause)?;
     }
-    if read(source, Query::CurrentProfile)? & 0xFF != u32::from(code) {
+    if again || read(source, Query::CurrentProfile)? & 0xFF != u32::from(code) {
         send(source, Command::Activate(Profile(code)), pause)?;
     }
     confirm(source, Query::CurrentProfile, code.into(), pause)?;
@@ -320,6 +346,9 @@ mod tests {
                         switching,
                         problem,
                         rescued: !available,
+                        restarted: available,
+                        cooling: !available,
+                        hibernating: problem.map(|_| 60),
                     };
                     assert_eq!(ModeStatus::from_code(status.to_code()), status);
                 }

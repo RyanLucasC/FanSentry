@@ -33,7 +33,7 @@ impl History {
             }
             None => None,
         };
-        let (file, size) = start(path, folder.as_ref())?;
+        let (file, size) = start(path, folder.as_ref(), HEADER)?;
         Ok(History {
             path: path.to_path_buf(),
             file,
@@ -46,8 +46,13 @@ impl History {
     pub fn record(&mut self, timestamp: &str, reading: &Reading, state: State) -> io::Result<()> {
         let line = line(timestamp, reading, state);
         if self.size + line.len() as u64 > self.max {
+            if let Some(folder) = &self._folder {
+                refuse_link(folder)?;
+            }
             match fs::rename(&self.path, self.path.with_extension("previous.csv")) {
-                Ok(()) => (self.file, self.size) = start(&self.path, self._folder.as_ref())?,
+                Ok(()) => {
+                    (self.file, self.size) = start(&self.path, self._folder.as_ref(), HEADER)?
+                }
                 // Open in another program, such as a spreadsheet: goes on in the same file.
                 Err(e) if self.size > self.max * 2 => return Err(e),
                 Err(_) => {}
@@ -142,7 +147,7 @@ fn file_tail(path: &Path) -> io::Result<String> {
 }
 
 /// `2026-12-24 07:30:00` in seconds. Only good for comparing two times.
-fn seconds(timestamp: &str) -> Option<u64> {
+pub(crate) fn seconds(timestamp: &str) -> Option<u64> {
     let n: Vec<u64> = timestamp
         .split(['-', ' ', ':'])
         // u16 keeps the arithmetic below small, even with a tampered file.
@@ -180,7 +185,7 @@ fn refuse_link(entry: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn open_folder(path: &Path) -> io::Result<File> {
+pub(crate) fn open_folder(path: &Path) -> io::Result<File> {
     let folder = OpenOptions::new()
         .read(true)
         .share_mode(NO_DELETE)
@@ -197,7 +202,8 @@ fn open_folder(path: &Path) -> io::Result<File> {
     Ok(folder)
 }
 
-fn start(path: &Path, folder: Option<&File>) -> io::Result<(File, u64)> {
+/// Opens to add to the end. An empty file gets the header first.
+pub(crate) fn start(path: &Path, folder: Option<&File>, header: &str) -> io::Result<(File, u64)> {
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -210,8 +216,8 @@ fn start(path: &Path, folder: Option<&File>) -> io::Result<(File, u64)> {
     }
     let mut size = file.metadata()?.len();
     if size == 0 {
-        file.write_all(HEADER.as_bytes())?;
-        size = HEADER.len() as u64;
+        file.write_all(header.as_bytes())?;
+        size = header.len() as u64;
     }
     Ok((file, size))
 }
@@ -224,6 +230,7 @@ fn line(timestamp: &str, l: &Reading, state: State) -> String {
         State::Normal => "normal",
         State::Suspected => "suspected",
         State::Stuck => "stuck",
+        State::GpuFanStopped => "gpu fan stopped",
         State::NoReading => "no reading",
     };
     format!(

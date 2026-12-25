@@ -111,6 +111,8 @@ pub struct Inventory {
     pub sensors: Vec<u8>,
     /// Alienware models may not have it.
     pub has_g_mode: bool,
+    /// Was this model tested on real hardware?
+    pub measured: bool,
     /// Below this speed, the fan of a hot CPU is suspected of being stuck.
     pub slow_cpu_rpm: u16,
     /// Same, in the profiles that keep the fan slow on purpose.
@@ -179,6 +181,7 @@ impl Inventory {
             fans: codes,
             sensors,
             has_g_mode,
+            measured,
             slow_cpu_rpm,
             quiet_cpu_rpm: if measured {
                 slow_cpu_rpm
@@ -190,10 +193,10 @@ impl Inventory {
     }
 }
 
-/// Reads again after a passing Windows error, which must not hide an item until the next start.
+/// Reads again after a passing error, which must not hide an item until the next start.
 fn insist(source: &mut dyn Source, query: Query, argument: u8) -> Result<u32, ReadError> {
     match read_raw(source, query, argument) {
-        Err(ReadError::System(_)) => read_raw(source, query, argument),
+        Err(ReadError::System(_) | ReadError::Firmware) => read_raw(source, query, argument),
         result => result,
     }
 }
@@ -232,6 +235,16 @@ impl Reading {
     pub fn cpu_not_reported(&self) -> bool {
         let absent = |f: &(&str, ReadError)| f.1 == ReadError::NotPresent;
         self.failures.iter().any(absent)
+    }
+
+    /// Speeds of the CPU fan and of the graphics card fan.
+    pub fn fans(&self) -> [Option<u16>; 2] {
+        [self.cpu_rpm, self.gpu_rpm]
+    }
+
+    /// Is any fan at 0 RPM?
+    pub fn fan_stopped(&self) -> bool {
+        self.fans().contains(&Some(0))
     }
 
     pub fn take(source: &mut dyn Source, inventory: &Inventory) -> Reading {

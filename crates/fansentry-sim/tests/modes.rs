@@ -1,6 +1,6 @@
 //! Switching modes, with everything that can go wrong. No hardware is involved.
 
-use fansentry_core::mode::{switch, Command, Mode, SwitchError};
+use fansentry_core::mode::{refresh, switch, Command, Mode, SwitchError};
 use fansentry_core::{Inventory, Profile, Reading, Source};
 use fansentry_sim::{Fault, Scenario, Simulator};
 use std::time::Duration;
@@ -43,6 +43,24 @@ fn goes_to_g_mode_and_back() {
     assert_eq!((state(&mut s), s.commands.len()), (G_MODE, 2));
     assert_eq!(change(&mut s, Mode::Balanced), Ok(()));
     assert_eq!((state(&mut s), s.commands.len()), (BALANCED, 4));
+}
+
+#[test]
+fn balanced_can_be_sent_again() {
+    let i = Inventory::discover(&mut Simulator::new(Scenario::Idle)).unwrap();
+    let mut s = Simulator::new(Scenario::Stopped);
+    // A plain switch has nothing to do.
+    assert_eq!(change(&mut s, Mode::Balanced), Ok(()));
+    assert!(s.commands.is_empty());
+    let again = refresh(&mut s, i.balanced.unwrap(), &mut |_| true);
+    assert_eq!((again, s.commands.len(), toggles(&s)), (Ok(()), 1, 0));
+    assert_eq!(state(&mut s), BALANCED);
+    // Going to sleep: nothing is sent.
+    let asleep = refresh(&mut s, i.balanced.unwrap(), &mut |_| false);
+    assert_eq!(
+        (asleep, s.commands.len()),
+        (Err(SwitchError::NotConfirmed), 1)
+    );
 }
 
 #[test]

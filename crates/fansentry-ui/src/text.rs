@@ -1,12 +1,47 @@
 //! What the window writes: the state of the fans, speeds and times.
 
 use fansentry_core::monitor::Snapshot;
-use fansentry_core::{temperature, tr, trf, ReadError, State};
+use fansentry_core::{temperature, tr, trf, Health, ReadError, State, Unit, FIRST_DAYS};
 use std::time::Duration;
 
 pub fn headline(r: &Snapshot) -> (&'static str, String) {
     let l = &r.reading;
     match (r.state, l.cpu_c, l.cpu_rpm) {
+        (State::Stuck, Some(c), Some(0)) => (
+            tr("Fan stopped?", "Ventoinha parada?", "¿Ventilador parado?"),
+            trf!(
+                "CPU at {} and fan at 0 RPM.",
+                "Processador a {} e ventoinha em 0 RPM.",
+                "Procesador a {} y ventilador a 0 RPM.",
+                temperature(c)
+            ),
+        ),
+        (State::GpuFanStopped, ..) => (
+            tr(
+                "Graphics card fan stopped?",
+                "Ventoinha da placa parada?",
+                "¿Ventilador de la gráfica parado?",
+            ),
+            tr(
+                "It is at 0 RPM with the laptop warm.",
+                "Está em 0 RPM com o notebook quente.",
+                "Está a 0 RPM con el portátil caliente.",
+            )
+            .into(),
+        ),
+        (State::Suspected, _, Some(0)) => (
+            tr(
+                "Checking the fan",
+                "Conferindo a ventoinha",
+                "Comprobando el ventilador",
+            ),
+            tr(
+                "The fan is at 0 RPM with the CPU warm. Alert if it lasts.",
+                "Ventoinha em 0 RPM, processador quente. Alerta se durar.",
+                "Ventilador a 0 RPM con la CPU caliente. Aviso si dura.",
+            )
+            .into(),
+        ),
         (State::Stuck, Some(c), Some(rpm)) => (
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
             trf!(
@@ -16,6 +51,15 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
                 temperature(c),
                 speed(Some(rpm))
             ),
+        ),
+        (State::Stuck, ..) if r.settling => (
+            tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
+            tr(
+                "Waiting for the new fan speed.",
+                "Aguardando a nova rotação da ventoinha.",
+                "Esperando la nueva velocidad del ventilador.",
+            )
+            .into(),
         ),
         (State::Stuck, ..) => (
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
@@ -46,6 +90,21 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
                 "Ajustando los ventiladores",
             ),
             String::new(),
+        ),
+        (State::Normal, Some(_), Some(0)) => (
+            tr(
+                "The CPU fan is not turning",
+                "Ventoinha da CPU parada",
+                "El ventilador de la CPU no gira",
+            ),
+            r.problem.clone().unwrap_or(
+                tr(
+                    "It can stop while the CPU is cool.",
+                    "Ela pode parar com o processador frio.",
+                    "Puede detenerse con el procesador frío.",
+                )
+                .into(),
+            ),
         ),
         (State::Normal, Some(_), Some(_)) => (
             tr(
@@ -85,6 +144,46 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
                 tr("Trying again.", "Tentando de novo.", "Intentando de nuevo.").into()
             }),
         ),
+    }
+}
+
+/// What the summary says about how the laptop cools down.
+pub fn health(h: Health) -> String {
+    // A difference, not a temperature: Fahrenheit only changes the size of each degree.
+    let degrees = |c: i32| match Unit::current() {
+        Unit::Celsius => format!("{} °C", c.abs()),
+        Unit::Fahrenheit => format!("{} °F", c.abs() * 9 / 5),
+    };
+    match h {
+        Health::Learning(days) => trf!(
+            "Learning how your laptop heats up: day {days} of {FIRST_DAYS}.",
+            "Aprendendo como seu notebook esquenta: dia {days} de {FIRST_DAYS}.",
+            "Aprendiendo cómo se calienta tu portátil: día {days} de {FIRST_DAYS}."
+        ),
+        Health::Waiting => tr(
+            "It needs a few more days of use to compare.",
+            "Faltam alguns dias de uso para comparar.",
+            "Faltan algunos días de uso para comparar.",
+        )
+        .into(),
+        Health::Changed(c) if h.is_hotter() => trf!(
+            "{} hotter than before for the same work. It may need cleaning.",
+            "{} mais quente que antes no mesmo esforço. Pode precisar de limpeza.",
+            "{} más caliente que antes con el mismo esfuerzo. Puede necesitar limpieza.",
+            degrees(c)
+        ),
+        Health::Changed(c) if c > 0 => trf!(
+            "{} above the first days for the same work. Normal.",
+            "{} acima dos primeiros dias, no mesmo esforço. Normal.",
+            "{} por encima de los primeros días, con el mismo esfuerzo. Normal.",
+            degrees(c)
+        ),
+        Health::Changed(_) => tr(
+            "No hotter than in the first days, for the same work.",
+            "Não esquenta mais que nos primeiros dias, no mesmo esforço.",
+            "No se calienta más que en los primeros días, con el mismo esfuerzo.",
+        )
+        .into(),
     }
 }
 
@@ -181,7 +280,14 @@ mod tests {
             settling: false,
         };
         assert!(headline(&r).1.contains("91 °C") && headline(&r).1.contains("2,800"));
-        r.state = State::Normal;
+        r.reading.cpu_rpm = Some(0);
+        assert_eq!(headline(&r).0, "Fan stopped?");
+        r.state = State::GpuFanStopped;
+        assert_eq!(headline(&r).0, "Graphics card fan stopped?");
+        assert!(health(Health::Changed(9)).starts_with("9 °C hotter"));
+        assert!(health(Health::Changed(-3)).starts_with("No hotter"));
+        assert!(health(Health::Learning(3)).contains("day 3 of 14"));
+        (r.state, r.reading.cpu_rpm) = (State::Normal, Some(2_800));
         assert_eq!(headline(&r).0, "Fans are responding");
         (r.settling, r.reading.cpu_rpm) = (true, None);
         assert_eq!(headline(&r).0, "Adjusting the fans");

@@ -94,12 +94,13 @@ Fans, sensors and profiles come from the firmware, with codes from the public Li
 Initial values, to be calibrated with the real history:
 
 - **Suspected:** CPU at 85 °C or more **and** CPU fan below 3,000 RPM for 20 s. Once suspected, only cooling below 80 °C or the fan speeding up restarts the count.
+- **Stopped (G15 5515 only):** CPU at 75 °C or more **and** CPU fan at 0 RPM for 10 s. Once suspected, only cooling below 70 °C or the fan turning restarts the count.
 - **Not stuck:** fan stopped while the laptop is cool.
 - **No reading** for several attempts also raises an alert.
 
 On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement. With two CPU fans, the smaller maximum counts. In Quiet, Cool, Low power and Custom the limit is 1,000 RPM, because those profiles slow the fan on purpose.
 
-By default it **only warns and records**. Stage 4 adds an option, off by default, that turns G-Mode on once when a fan gets stuck. Whether that frees the fan was not tested on this laptop.
+Up to Stage 3 it **only warns and records**. For what it does about a slow or stopped fan, see Stage 4. Whether that frees the fan was not tested on this laptop.
 
 ## 7. Stages
 
@@ -155,7 +156,12 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 - [x] Balanced and G-Mode, checking the result after each switch. G-Mode also checks that the CPU fan reaches 4,000 RPM within 20 s
 - [ ] A failure shows in the window, in the tray menu and in a notification
 - [ ] No command while AWCC is open. It still matters to other users, although this laptop no longer has AWCC
-- [ ] Option to turn G-Mode on once if a fan gets stuck, off by default
+- [ ] Option to turn G-Mode on if a fan stays slow, on by default since 2026-12-24, back to Balanced when the CPU cools down (on the laptop on 2026-12-25 the fan sped up all three times)
+- [ ] Cool a hot CPU: above 90 °C for 10 s in Balanced, turn G-Mode on; at 70 °C or less for 30 s, go back to Balanced. On by default, asked for by the maintainer on 2026-12-24 (passes in the simulator, not seen on the laptop)
+- [ ] Get a stopped CPU fan going again: send Balanced once more and, if it stays at 0 RPM, turn G-Mode on, until the person chooses Balanced. At any temperature, on by default (G-Mode worked twice on the laptop on 2026-12-25; the rules changed after that pass in the simulator)
+- [ ] Graphics card fan at 0 RPM: same help as the CPU fan, and an alert of its own. In 15,000 readings it never went below 1,900 RPM while the CPU fan was turning. No limit for a slow one yet: the card never passed 71 °C in the history (passes in the simulator)
+- [ ] Emergency hibernation, on by default: a fan at 0 RPM for 45 s at 75 °C or more, or the CPU at 98 °C or more for 10 s, then a 60 s countdown with a button to cancel. Asked for by the maintainer on 2026-12-24 (countdown and cancel pass in the simulator; the real hibernation is missing)
+- [ ] Cooling report: compares the CPU temperature of the last 14 days with the first 14 days of use, for the same mode and CPU use, plugged in and with the graphics card idle. 7 °C hotter suggests a cleaning. "I cleaned it" starts over. The room temperature is not known and may change it (needs weeks on the laptop)
 - [ ] Watchdog in a separate process, which opens the tray again if it crashes, at most 3 times per hour
 - [ ] Leave the Custom profile that AWCC may have left on, by choosing Balanced
 - [x] Test on the laptop, with the maintainer present
@@ -163,6 +169,23 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 - [x] Measure the background memory again with the watchdog (3.5 + 2.1 MB for 1 minute on the installed copy) and correct the comparison in the READMEs
 
 **Balanced is slow to react (2026-12-24):** with the CPU between 85 and 93 °C, the fan stayed at 2,800 RPM for about 3 minutes before going to 3,100, and at 2,000 RPM for about 1 minute earlier that day. FanSentry showed the stuck fan alert each time, and it went away by itself. To decide with more days of history: whether the 20 s limit is too short for this laptop. Until then the option that turns G-Mode on by itself would also act in these cases.
+
+**Fans at 0 RPM after turning the laptop on (2026-12-24):** twice that day, in Balanced, both fans read 0 RPM for almost 3 minutes and came back by themselves.
+
+| Laptop turned on | 0 RPM | CPU | GPU |
+|---|---|---|---|
+| 16:23:52 | 16:25:07 to 16:27:57 | 65 °C, up to 87 | 48 to 63 °C |
+| 21:06:33 | 21:08:11 to 21:10:53 | 66 °C, up to 91 | 50 to 65 °C |
+
+Both times Windows had started through Fast Startup, about 75 to 100 s earlier. [Owners report the same fault](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf): the fan drops to 0 RPM or a low speed, stops following the temperature, and only G-Mode on and off gets it going. In 15,000 readings Balanced never went below 2,000 RPM otherwise, so FanSentry now acts after 6 s at 0 RPM from 60 °C, before the alert.
+
+They most likely really stopped: the graphics card warmed up the whole time, and the CPU fell from 91 to 80 °C in about 13 s when the fans came back. The maintainer noticed the heat too. The cause is not known. FanSentry had sent no command. The old rule took 2.5 minutes to alert, so there is now a rule for a stopped fan. Replayed over the 14,000 readings of that day, it matches only those two periods.
+
+**Third start with stopped fans (2026-12-25):** again after Fast Startup. The fans stopped at 02:17:48 with the CPU at 66 °C. Balanced sent again at 02:17:54 did not help; G-Mode at 02:18:05 got them going in about 6 s. Balanced came back at 02:18:54 and they stopped 24 s later, at 53 °C, until G-Mode came on at 02:20:19. The CPU had gone from 56 to 78 °C in 4 s. So the maintainer approved acting at any temperature and not going back to Balanced by itself after a stopped fan. Not known: whether 0 RPM in Balanced below about 55 °C is normal for this firmware. The history has no steady speed there, only fans slowing down. If it is, G-Mode will come on more often than needed.
+
+**With AWCC the fans never stopped (checked on 2026-12-25):** the maintainer pointed this out, and the history agrees. In about 8,000 readings with the AWCC Custom profile, on 2026-12-24 from 08:40 to 13:11, the CPU fan stayed between 3,400 and 4,000 RPM, even at 55 °C, and never read 0. AWCC was uninstalled around 13:14, and every stop came later, in Balanced. So Balanced without AWCC is the likely trigger, not a broken fan. Limits: those 4.5 hours have no start of the laptop, which is when the stops happen.
+
+The maintainer asked for the program to get the fans going by itself, Balanced first and G-Mode only as the second option. Both use the commands already approved for this stage. If the fan stops again within 10 minutes, G-Mode comes at once, and after 4 tries there is only one every 10 minutes. Whether sending Balanced again helps the real fan is not known.
 
 **Change to the watchdog:** the first plan had it turn G-Mode on if the main program died. In Stage 4 the firmware drives the fans in both modes, so a crash leaves cooling as it was. The watchdog only reopens the tray, and the tray acts on a stuck fan if the option is on. This way a single process sends commands. Stage 5 must review this, because a custom curve depends on the program being alive.
 

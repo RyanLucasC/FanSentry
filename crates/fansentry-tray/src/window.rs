@@ -1,6 +1,7 @@
 //! Talks to the Windows tray through a window that is never shown.
 
 use crate::extras::{Extras, Signal};
+use crate::health::HealthWatch;
 use crate::{number::number_icon, text};
 use fansentry_core::mode::{Mode, ModeStatus};
 use fansentry_core::monitor::{Control, Snapshot, Watchdog};
@@ -43,11 +44,17 @@ const MSG_COMPACT: u32 = WM_APP + 3;
 /// Windows does not deliver these from a program that is not administrator, as this one is.
 const MSG_MODE: u32 = WM_APP + 4;
 const MSG_MODE_STATUS: u32 = WM_APP + 5;
+/// The window asks not to hibernate.
+const MSG_STAY: u32 = WM_APP + 6;
+/// The countdown ended and the laptop is still on. With 1, it is a simulation.
+const MSG_STILL_ON: u32 = WM_APP + 7;
+const MSG_HOTTER: u32 = WM_APP + 8;
 const CLASS: PCWSTR = w!("FanSentryTray");
 /// A simulation must never be mistaken for the tray that commands the laptop.
 const CLASS_SIMULATED: PCWSTR = w!("FanSentryTraySimulated");
 const CMD_OPEN: usize = 1;
 const CMD_EXIT: usize = 2;
+const CMD_STAY: usize = 3;
 /// Followed by one for each mode.
 const CMD_MODE: usize = 10;
 const UNLOCKED: usize = 8; // WTS_SESSION_UNLOCK
@@ -142,6 +149,9 @@ pub fn run(
         let extras = Extras::start(Arc::clone(&snapshot), simulated.is_some(), move |open| {
             post(id, MSG_COMPACT, open.into())
         });
+        let health = simulated
+            .is_none()
+            .then(|| HealthWatch::start(Arc::clone(&snapshot), move || post(id, MSG_HOTTER, 0)));
         let tray = Box::new(Tray {
             window,
             simulated: simulated.is_some(),
@@ -189,6 +199,9 @@ pub fn run(
         }
         let _ = DestroyIcon(tray.icon.get());
         extras.finish();
+        if let Some(health) = health {
+            health.finish();
+        }
     }
     Ok(())
 }
@@ -196,6 +209,15 @@ pub fn run(
 /// Tells the window, from any thread, that there is a new snapshot.
 pub fn notify_snapshot(window: isize) {
     post(window, MSG_SNAPSHOT, 0);
+}
+
+/// At the end of the countdown. Windows only answers after the laptop wakes up, so nobody waits.
+pub fn hibernate(window: isize, simulated: bool) {
+    thread::spawn(move || {
+        if simulated || crate::hibernate::hibernate().is_err() {
+            post(window, MSG_STILL_ON, simulated.into());
+        }
+    });
 }
 
 /// Is a change of mode under way?
@@ -266,6 +288,12 @@ pub fn request_mode(mode: Mode) -> bool {
     find_tray().is_some_and(|tray| ask(tray, MSG_MODE, position) != Some(0))
 }
 
+pub fn request_stay() {
+    if let Some(tray) = find_tray() {
+        ask(tray, MSG_STAY, 0);
+    }
+}
+
 pub fn mode_status() -> Option<ModeStatus> {
     ask(find_tray()?, MSG_MODE_STATUS, 0).map(ModeStatus::from_code)
 }
@@ -300,6 +328,17 @@ extern "system" fn handle(window: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 return LRESULT(taken.into());
             }
             MSG_MODE_STATUS => return LRESULT(b.snapshot().modes.to_code() as isize),
+            MSG_STAY => {
+                let _ = b.controls.send(Control::Stay);
+            }
+            MSG_STILL_ON => {
+                let (title, message) = text::not_hibernated(w.0 != 0);
+                b.notify(title, &message);
+            }
+            MSG_HOTTER => {
+                let (title, message) = text::hotter();
+                b.notify(title, &message);
+            }
             MSG_COMPACT => {
                 // SAFETY: timer of this same window; a missing one only returns an error.
                 let _ = unsafe { KillTimer(Some(window), TIMER_CLOSE) };
@@ -411,7 +450,7 @@ impl Tray {
             .borrow_mut()
             .observe(self.began.elapsed(), cpu_c, load_heat_limit());
         let look = match cpu_c {
-            _ if r.state == State::Stuck => Look::Alert,
+            _ if r.state.is_alert() || r.modes.hibernating.is_some() => Look::Alert,
             // Too hot: the number shows up in gold, and that is all. Nothing covers the screen.
             Some(c) if hot || load_tray_number() => Look::Number {
                 value: Unit::current().convert(c),
@@ -447,14 +486,19 @@ impl Tray {
         }
 
         let before = self.told.replace(r.modes);
-        if before != r.modes {
+        if let (None, Some(seconds)) = (before.hibernating, r.modes.hibernating) {
+            let (title, message) = text::emergency(seconds);
+            self.notify(title, &message);
+            // Where the button to cancel is.
+            self.open();
+        } else if before != r.modes {
             let in_front = self.window_in_front();
             if let Some((title, message)) = text::mode_notice(&before, &r.modes, in_front) {
                 self.notify(title, &message);
             }
         }
 
-        let repeat = r.state == State::Stuck && self.notified_at.get().elapsed() >= REPEAT;
+        let repeat = r.state.is_alert() && self.notified_at.get().elapsed() >= REPEAT;
         if r.state != self.notified.get() || repeat {
             // Suspected does not clear an alert already given, so the same notification is not repeated.
             if r.state != State::Suspected {
@@ -528,6 +572,12 @@ impl Tray {
                 }
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             }
+            if r.modes.hibernating.is_some() {
+                add(
+                    CMD_STAY,
+                    tr("Do not hibernate", "Não hibernar", "No hibernar"),
+                );
+            }
             add(
                 CMD_OPEN,
                 tr("Open FanSentry", "Abrir FanSentry", "Abrir FanSentry"),
@@ -550,6 +600,9 @@ impl Tray {
             match choice.0 as usize {
                 CMD_OPEN => self.open(),
                 CMD_EXIT => self.exit(true),
+                CMD_STAY => {
+                    let _ = self.controls.send(Control::Stay);
+                }
                 command => {
                     let mode = command.checked_sub(CMD_MODE).and_then(|i| Mode::ALL.get(i));
                     // Choosing the mode already in use changes nothing.
@@ -608,7 +661,7 @@ impl Tray {
         };
         let alive = matches!(opened.as_mut().map(Child::try_wait), Some(Ok(None)));
         // With a stuck fan, the alert is what matters: a new small window would not show it yet.
-        if open && !alive && self.snapshot().state != State::Stuck {
+        if open && !alive && !self.snapshot().state.is_alert() {
             let mut arguments = self.arguments.clone();
             arguments.insert(1, "--compact".into());
             *opened = Command::new(&self.program).args(arguments).spawn().ok();

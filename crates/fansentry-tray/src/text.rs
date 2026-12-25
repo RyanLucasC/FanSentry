@@ -63,9 +63,77 @@ pub fn menu_lines(r: &Snapshot) -> Vec<String> {
             .into(),
         );
     }
+    if r.state == State::GpuFanStopped {
+        menu_lines.push(
+            tr(
+                "The graphics card fan stopped",
+                "Ventoinha da placa de vídeo parada",
+                "El ventilador de la gráfica se detuvo",
+            )
+            .into(),
+        );
+    }
+    menu_lines.extend(r.modes.hibernating.map(hibernating));
     menu_lines.extend(r.problem.clone());
     menu_lines.extend(r.modes.problem.map(|e| e.to_string()));
     menu_lines
+}
+
+fn hibernating(seconds: u8) -> String {
+    trf!(
+        "Hibernating in {seconds} s",
+        "Vai hibernar em {seconds} s",
+        "Hibernará en {seconds} s"
+    )
+}
+
+/// Title and text when the countdown begins.
+pub fn emergency(seconds: u8) -> (&'static str, String) {
+    (
+        tr("Laptop in danger", "Notebook em perigo", "Portátil en peligro"),
+        trf!(
+            "It will hibernate in {seconds} seconds to cool down. What is open is kept. To cancel, open FanSentry.",
+            "Ele vai hibernar em {seconds} segundos para esfriar. O que está aberto fica guardado. Para cancelar, abra o FanSentry.",
+            "Hibernará en {seconds} segundos para enfriarse. Lo que está abierto se conserva. Para cancelar, abre FanSentry."
+        ),
+    )
+}
+
+/// Title and text at the end of the countdown, when the laptop goes on: a simulation or a failure.
+pub fn not_hibernated(simulated: bool) -> (&'static str, String) {
+    if simulated {
+        return (
+            tr("Emergency", "Emergência", "Emergencia"),
+            tr(
+                "The laptop would hibernate now.",
+                "O notebook hibernaria agora.",
+                "El portátil hibernaría ahora.",
+            )
+            .into(),
+        );
+    }
+    (
+        tr("Shut down the laptop now", "Desligue o notebook agora", "Apaga el portátil ahora"),
+        tr(
+            "Windows did not hibernate, and the laptop is still too hot or with a fan stopped.",
+            "O Windows não hibernou, e o notebook continua quente demais ou com a ventoinha parada.",
+            "Windows no hibernó, y el portátil sigue demasiado caliente o con un ventilador parado.",
+        )
+        .into(),
+    )
+}
+
+/// Title and text when the laptop runs hotter than in its first days.
+pub fn hotter() -> (&'static str, String) {
+    (
+        tr("Time to clean the fans?", "Hora de limpar as ventoinhas?", "¿Hora de limpiar los ventiladores?"),
+        tr(
+            "The laptop is running hotter than before for the same work. Dust is the most common reason, and a warmer room also counts. See the summary.",
+            "O notebook está esquentando mais que antes no mesmo esforço. Poeira é a causa mais comum, e um ambiente mais quente também conta. Veja o resumo.",
+            "El portátil se calienta más que antes con el mismo esfuerzo. El polvo es la causa más común, y una habitación más calurosa también cuenta. Mira el resumen.",
+        )
+        .into(),
+    )
 }
 
 /// Text of the menu item that chooses a mode.
@@ -93,9 +161,31 @@ pub fn mode_notice(
         return Some((
             tr("G-Mode turned on", "G-Mode ligado", "G-Mode activado"),
             tr(
-                "The CPU fan was slow with the CPU hot. If the speed does not go up, save your work and shut down.",
-                "A ventoinha estava lenta com o processador quente. Se a rotação não subir, salve seu trabalho e desligue.",
-                "El ventilador iba lento con el procesador caliente. Si no acelera, guarda tu trabajo y apaga el equipo.",
+                "A fan had stopped. G-Mode stays on until you choose Balanced. If the speed does not go up, save your work and shut down.",
+                "Uma ventoinha tinha parado. O G-Mode fica ligado até você escolher o Equilibrado. Se a rotação não subir, salve seu trabalho e desligue.",
+                "Un ventilador se había detenido. G-Mode sigue activo hasta que elijas Equilibrado. Si no acelera, guarda tu trabajo y apaga el equipo.",
+            )
+            .into(),
+        ));
+    }
+    if now.cooling && !before.cooling {
+        return Some((
+            tr("G-Mode turned on", "G-Mode ligado", "G-Mode activado"),
+            tr(
+                "The CPU got too hot. Balanced comes back when it cools down.",
+                "O processador esquentou demais. O Equilibrado volta quando ele esfriar.",
+                "El procesador se calentó demasiado. Equilibrado vuelve cuando se enfríe.",
+            )
+            .into(),
+        ));
+    }
+    if now.restarted && !before.restarted {
+        return Some((
+            tr("A fan stopped", "Uma ventoinha parou", "Un ventilador se detuvo"),
+            tr(
+                "FanSentry sent Balanced again to get it going. If it stays at 0 RPM, G-Mode comes on in a few seconds.",
+                "O FanSentry reenviou o Equilibrado para ela voltar. Se continuar em 0 RPM, o G-Mode liga em alguns segundos.",
+                "FanSentry reenvió Equilibrado para que vuelva a girar. Si sigue a 0 RPM, G-Mode se activa en unos segundos.",
             )
             .into(),
         ));
@@ -128,7 +218,7 @@ pub fn tooltip(r: &Snapshot) -> String {
             127,
         );
     }
-    let alert = if r.state == State::Stuck {
+    let alert = if r.state.is_alert() {
         tr(
             "Fan stuck?\n",
             "Ventoinha travada?\n",
@@ -151,6 +241,22 @@ pub fn tooltip(r: &Snapshot) -> String {
 /// Notification title and text, only when there is something to do.
 pub fn alert(r: &Snapshot) -> Option<(&'static str, String)> {
     match r.state {
+        State::GpuFanStopped => Some((
+            tr("Graphics card fan stopped?", "Ventoinha da placa de vídeo parada?", "¿Ventilador de la gráfica parado?"),
+            trf!("CPU at {} and this fan at 0 RPM. Save your work. If it does not turn again, shut down, unplug the charger and hold the power button for 30 seconds.", "CPU a {} e essa ventoinha em 0 RPM. Salve seu trabalho. Se ela não voltar a girar, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "CPU a {} y ese ventilador a 0 RPM. Guarda tu trabajo. Si no vuelve a girar, apaga el equipo, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.",
+                value(r.reading.cpu_c.map(temperature), "")
+            ),
+        )),
+        State::Stuck if r.reading.cpu_rpm == Some(0) => Some((
+            tr("Fan stopped?", "Ventoinha parada?", "¿Ventilador parado?"),
+            trf!("CPU at {} and fan at 0 RPM. Save your work. If it does not turn again, shut down, unplug the charger and hold the power button for 30 seconds.", "CPU a {} e ventoinha em 0 RPM. Salve seu trabalho. Se ela não voltar a girar, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "CPU a {} y ventilador a 0 RPM. Guarda tu trabajo. Si no vuelve a girar, apaga el equipo, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.",
+                value(r.reading.cpu_c.map(temperature), "")
+            ),
+        )),
+        State::Stuck if r.reading.cpu_c.is_none() || r.reading.cpu_rpm.is_none() => Some((
+            tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
+            tr("The CPU is hot and the fan is not speeding up. Save your work. If it does not improve, shut down, unplug the charger and hold the power button for 30 seconds.", "O processador está quente e a ventoinha não acelera. Salve seu trabalho. Se não melhorar, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "El procesador está caliente y el ventilador no acelera. Guarda tu trabajo. Si no mejora, apaga el equipo, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.").into(),
+        )),
         State::Stuck => Some((
             tr("Fan stuck?", "Ventoinha travada?", "¿Ventilador atascado?"),
             trf!("CPU at {} and fan not going above {}. Save your work. If it does not improve, shut down, unplug the charger and hold the power button for 30 seconds.", "CPU a {} e rotação parada em {}. Salve seu trabalho. Se não melhorar, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "CPU a {} y el ventilador no pasa de {}. Guarda tu trabajo. Si no mejora, apaga el equipo, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.",
@@ -218,6 +324,18 @@ mod tests {
         assert!(mode_notice(&failed, &failed, false).is_none());
         assert!(mode_notice(&idle, &failed, true).is_none());
         assert!(mode_notice(&idle, &rescued, true).is_some());
+        let restarted = ModeStatus {
+            restarted: true,
+            ..idle
+        };
+        assert!(mode_notice(&idle, &restarted, true).is_some());
+        assert!(mode_notice(&restarted, &restarted, true).is_none());
+        let cooling = ModeStatus {
+            cooling: true,
+            ..idle
+        };
+        assert!(mode_notice(&idle, &cooling, true).is_some());
+        assert!(mode_notice(&cooling, &idle, false).is_none());
         let mut r = snapshot(State::Normal);
         let lines = menu_lines(&r).len();
         r.modes = failed;
@@ -239,6 +357,21 @@ mod tests {
             let (title, text) = alert(&snapshot(State::Stuck)).unwrap();
             assert_eq!(title, stuck);
             assert!(text.contains("91 °C") && text.encode_utf16().count() <= 255);
+            let mut stopped = snapshot(State::Stuck);
+            stopped.reading.cpu_rpm = Some(0);
+            let (other, text) = alert(&stopped).unwrap();
+            assert!(other != title && text.contains("0 RPM"));
+            assert!(text.encode_utf16().count() <= 255);
+            for (title, text) in [
+                alert(&snapshot(State::GpuFanStopped)).unwrap(),
+                emergency(60),
+                not_hibernated(true),
+                not_hibernated(false),
+                hotter(),
+            ] {
+                assert!(title.encode_utf16().count() <= 63 - 13, "{title}");
+                assert!(text.encode_utf16().count() <= 255, "{text}");
+            }
             let t = tooltip(&snapshot(State::Stuck));
             assert!(t.starts_with(stuck) && t.contains(missing));
             assert!(t.encode_utf16().count() <= 127);

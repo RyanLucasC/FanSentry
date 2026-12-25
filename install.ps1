@@ -12,7 +12,7 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $a = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     if ($Remove) { $a += ' -Remove' }
-    Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -ArgumentList $a
+    Start-Process "$([Environment]::SystemDirectory)\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -ArgumentList $a
     return
 }
 $target = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'FanSentry'
@@ -30,7 +30,7 @@ try {
     # Only closes copies of FanSentry itself. First asks, as "Exit" does: it may be in the middle of a
     # change of mode, or have the Windows power mode of a game to put back.
     $open = @(Get-Process fansentry-tray, fansentry -ErrorAction SilentlyContinue)
-    foreach ($p in $open) { Start-Process "$env:SystemRoot\System32\taskkill.exe" "/PID $($p.Id)" -WindowStyle Hidden -Wait }
+    foreach ($p in $open) { Start-Process "$([Environment]::SystemDirectory)\taskkill.exe" "/PID $($p.Id)" -WindowStyle Hidden -Wait }
     $limit = (Get-Date).AddSeconds(12)
     while (($open | Where-Object { -not $_.HasExited }) -and (Get-Date) -lt $limit) { Start-Sleep -Milliseconds 200 }
     Get-Process fansentry-tray, fansentry -ErrorAction SilentlyContinue | Stop-Process -Force

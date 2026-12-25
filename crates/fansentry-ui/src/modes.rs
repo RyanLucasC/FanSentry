@@ -18,6 +18,8 @@ pub struct ModeLink {
     pub request: fn(Mode) -> bool,
     /// `None` when the tray did not answer in time.
     pub status: fn() -> Option<ModeStatus>,
+    /// The laptop must not hibernate.
+    pub stay: fn(),
 }
 
 /// How often the tray is asked, unless a change is under way.
@@ -122,9 +124,25 @@ impl State {
         }
         if self.status.rescued {
             return tr(
-                "FanSentry turned G-Mode on because the CPU fan was slow.",
-                "O FanSentry ligou o G-Mode porque a ventoinha da CPU estava lenta.",
-                "FanSentry activó G-Mode porque el ventilador de la CPU iba lento.",
+                "FanSentry keeps G-Mode on: a fan had stopped.",
+                "O FanSentry mantém o G-Mode: uma ventoinha tinha parado.",
+                "FanSentry mantiene G-Mode: un ventilador se había detenido.",
+            )
+            .into();
+        }
+        if self.status.cooling {
+            return tr(
+                "G-Mode is cooling the CPU. Balanced comes back after that.",
+                "O G-Mode está esfriando o processador. Depois, o Equilibrado volta.",
+                "G-Mode está enfriando el procesador. Después vuelve Equilibrado.",
+            )
+            .into();
+        }
+        if self.status.restarted {
+            return tr(
+                "A fan had stopped. FanSentry sent Balanced again.",
+                "Uma ventoinha tinha parado. O FanSentry reenviou o Equilibrado.",
+                "Un ventilador se había detenido. FanSentry reenvió Equilibrado.",
             )
             .into();
         }
@@ -156,6 +174,19 @@ pub fn connect(
     let modes = Rc::new(Modes {
         link,
         state: RefCell::default(),
+    });
+    window.on_stay_clicked({
+        let (modes, weak, controls) = (Rc::clone(&modes), window.as_weak(), controls.clone());
+        move || {
+            match modes.link {
+                Some(link) => (link.stay)(),
+                None => drop(controls.send(Control::Stay)),
+            }
+            modes.state.borrow_mut().status.hibernating = None;
+            if let Some(window) = weak.upgrade() {
+                window.set_hibernating(-1);
+            }
+        }
     });
     window.on_mode_clicked({
         let (modes, weak) = (Rc::clone(&modes), window.as_weak());
@@ -201,6 +232,7 @@ impl Modes {
 fn show(window: &MainWindow, state: &State) {
     let highlighted = state.highlighted();
     let place = Mode::ALL.iter().position(|m| Some(*m) == highlighted);
+    window.set_hibernating(state.status.hibernating.map_or(-1, i32::from));
     window.set_modes_available(state.status.available);
     window.set_mode(place.map_or(-1, |i| i as i32));
     window.set_mode_note(state.note().into());
@@ -223,6 +255,9 @@ mod tests {
         switching: None,
         problem: None,
         rescued: false,
+        restarted: false,
+        cooling: false,
+        hibernating: None,
     };
 
     #[test]
