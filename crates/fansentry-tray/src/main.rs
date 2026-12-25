@@ -3,6 +3,8 @@
 #![windows_subsystem = "windows"]
 
 mod extras;
+mod health;
+mod hibernate;
 mod number;
 mod startup;
 mod text;
@@ -10,7 +12,7 @@ mod watch;
 mod window;
 
 use fansentry_core::monitor::{self, Connect, Control, Rules, Snapshot};
-use fansentry_core::{tr, trf, Language, ReadError};
+use fansentry_core::{mark_cleaned, tr, trf, Health, Language, ReadError};
 use fansentry_games::{
     command_center_running, load_rules, power_mode, running_apps, save_rules, set_power_mode,
     PowerMode,
@@ -19,11 +21,12 @@ use fansentry_lights::{LightThemes, OnBattery, Scene};
 use fansentry_sim::{Scenario, Simulator};
 use fansentry_ui::{LightStatus, ModeLink};
 use fansentry_wmi::{
-    harden_process, history_path, load_heat_limit, load_language, load_light, load_light_battery,
-    load_light_control, load_light_status, load_light_themes, load_rescue, load_theme,
-    load_tray_number, load_unit, local_timestamp, model, name_in_use, save_heat_limit,
-    save_language, save_light, save_light_battery, save_light_control, save_light_themes,
-    save_rescue, save_theme, save_tray_number, save_unit, Laptop, TRAY_NAME,
+    harden_process, health_path, history_path, load_cool, load_heat_limit, load_hibernate,
+    load_language, load_light, load_light_battery, load_light_control, load_light_status,
+    load_light_themes, load_rescue, load_restart, load_theme, load_tray_number, load_unit,
+    local_timestamp, model, name_in_use, save_cool, save_heat_limit, save_hibernate, save_language,
+    save_light, save_light_battery, save_light_control, save_light_themes, save_rescue,
+    save_restart, save_theme, save_tray_number, save_unit, Laptop, TRAY_NAME,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -94,7 +97,7 @@ fn main() -> ExitCode {
         [] => None,
         ["--simulate", name] if Scenario::by_name(name).is_some() => Scenario::by_name(name),
         _ => {
-            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|silent|faulty|other-model|mode-fails]"));
+            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]"));
             return ExitCode::from(2);
         }
     };
@@ -181,13 +184,24 @@ fn main() -> ExitCode {
     let (controls, queue) = mpsc::channel::<Control>();
     let shared = Arc::clone(&snapshot);
     let rules = match simulate {
-        Some(_) => Rules {
+        Some(scenario) => Rules {
             conflict: || false,
             rescue: || false,
+            restart: || true,
+            // The other scenarios show what happens without it.
+            cool: if scenario == Scenario::Hot {
+                || true
+            } else {
+                || false
+            },
+            hibernate: || true,
         },
         None => Rules {
             conflict: command_center_running,
             rescue: load_rescue,
+            restart: load_restart,
+            cool: load_cool,
+            hibernate: || load_hibernate() && hibernate::is_possible(),
         },
     };
     let last = Arc::clone(&snapshot);
@@ -195,6 +209,10 @@ fn main() -> ExitCode {
     let result = window::run(program, name, forced, snapshot, controls, |window| {
         reading = Some(thread::spawn(move || {
             monitor::run(connect, path, local_timestamp, &[], rules, queue, |new| {
+                // Not left to the window, which may be busy.
+                if new.modes.hibernating == Some(0) {
+                    window::hibernate(window, simulate.is_some());
+                }
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = new;
                 window::notify_snapshot(window);
             })
@@ -240,12 +258,27 @@ fn open_window(
         save_heat_limit: if fixed { |_| () } else { save_heat_limit },
         save_tray_number: if fixed { |_| () } else { save_tray_number },
         save_rescue: if simulated { |_| () } else { save_rescue },
+        save_restart: if simulated { |_| () } else { save_restart },
+        save_cool: if simulated { |_| () } else { save_cool },
+        save_hibernate: if simulated { |_| () } else { save_hibernate },
+        mark_cleaned: if simulated {
+            || ()
+        } else {
+            || {
+                if let Some(path) = health_path() {
+                    let _ = mark_cleaned(&path, &local_timestamp());
+                }
+            }
+        },
     };
     let saved = fansentry_ui::Saved {
         theme: load_theme(),
         heat_limit: load_heat_limit(),
         tray_number: load_tray_number(),
         rescue: load_rescue(),
+        restart: load_restart(),
+        cool: load_cool(),
+        hibernate: hibernate::is_possible().then(load_hibernate),
         compact,
     };
     // A simulation changes neither the real light nor Windows.
@@ -303,10 +336,20 @@ fn open_window(
         saved,
         actions,
         extras,
+        health: if simulated {
+            || Health::Changed(2)
+        } else {
+            || {
+                health_path().map_or(Health::Learning(0), |path| {
+                    fansentry_core::health(&path, &local_timestamp()).0
+                })
+            }
+        },
         // Made-up data must not reach the tray that commands the laptop.
         modes: real.then_some(ModeLink {
             request: window::request_mode,
             status: window::mode_status,
+            stay: window::request_stay,
         }),
     }) {
         Ok(()) => ExitCode::SUCCESS,

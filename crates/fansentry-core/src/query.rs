@@ -148,6 +148,9 @@ pub trait Source {
         Err(ReadError::Refused(command.call().0.into()))
     }
 
+    /// The laptop woke up: the next reading makes a new connection, without waiting for a pause.
+    fn reconnect(&mut self) {}
+
     /// Model name reported by the BIOS, for example "Dell G15 5515".
     fn model(&self) -> Option<String> {
         None

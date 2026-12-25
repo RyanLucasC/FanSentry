@@ -99,6 +99,12 @@ impl Extras {
                 }
             }
             games.end();
+            // The light of a game, or the one for the battery, does not outlive FanSentry.
+            if load_light_control() {
+                if let Some(saved) = load_light().and_then(|text| Scene::from_text(&text)) {
+                    keyboard.put_back(&saved);
+                }
+            }
         });
         Extras {
             signals,
@@ -174,7 +180,7 @@ impl Games {
         let mut compact = None;
         if !rules.0.is_empty() || playing.is_some() {
             let front = foreground_program();
-            let running = playing.is_some_and(|g| is_running(&g));
+            let running = playing.is_some_and(|g| front.as_ref() != Some(&g) && is_running(&g));
             while let Some(change) = self.watcher.observe(now, front.as_deref(), running, &rules) {
                 match change {
                     Change::Entered(game) => {
@@ -234,6 +240,15 @@ impl Keyboard {
     /// Connects again after a sleep: the controller may have left and come back.
     fn wake(&mut self) {
         (self.lights, self.failures, self.failed_at) = (None, 0, None);
+    }
+
+    /// Before leaving: shows the light the person saved, if a working keyboard shows another.
+    fn put_back(&mut self, saved: &Scene) {
+        if self.wanted.as_ref().is_some_and(|wanted| wanted != saved) {
+            if let Some(lights) = &mut self.lights {
+                let _ = lights.apply(saved, None);
+            }
+        }
     }
 
     /// With `None`, lets go of the keyboard and sends nothing.
@@ -332,6 +347,26 @@ mod tests {
         assert_eq!(simulated.accepted(), sent);
         keyboard.show(None, None, now);
         assert!(keyboard.lights.is_none() && simulated.accepted() == sent);
+    }
+
+    #[test]
+    fn leaving_puts_the_saved_light_back() {
+        let simulated = KEYBOARD.with_borrow(Clone::clone);
+        let (mut keyboard, now) = (Keyboard::new(connect), Instant::now());
+        let saved = scene(3).unwrap();
+        keyboard.put_back(&saved);
+        assert_eq!(simulated.accepted(), 0);
+        for _ in 0..2 {
+            keyboard.show(scene(7), Some(50), now);
+        }
+        keyboard.put_back(&saved);
+        assert_eq!(simulated.zones(), saved.colors);
+        let sent = simulated.accepted();
+        for _ in 0..2 {
+            keyboard.show(scene(3), Some(50), now);
+        }
+        keyboard.put_back(&saved);
+        assert_eq!(simulated.accepted(), sent);
     }
 
     #[test]

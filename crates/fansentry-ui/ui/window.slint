@@ -17,6 +17,11 @@ export component MainWindow inherits Window {
     in property <string> detail;
     in property <string> profile;
     in property <bool> stuck;
+    // Seconds until the laptop hibernates, or -1.
+    in property <int> hibernating: -1;
+    callback stay-clicked();
+    // Something needs the person now.
+    property <bool> urgent: stuck || hibernating >= 0;
     in property <int> cpu-c;
     in property <int> gpu-c;
     in property <int> cpu-rpm: -1;
@@ -74,6 +79,18 @@ export component MainWindow inherits Window {
     callback mode-clicked(int);
     in property <bool> rescue;
     callback rescue-clicked();
+    in property <bool> restart;
+    callback restart-clicked();
+    in property <bool> cool;
+    callback cool-clicked();
+    in property <bool> can-hibernate;
+    in property <bool> hibernate;
+    callback hibernate-clicked();
+    // How the laptop cools down, compared with its first days.
+    in property <string> health-note;
+    in property <bool> health-hot;
+    in property <bool> health-known;
+    callback cleaned-clicked();
     // Chart: 0, 10 minutes; 1, one hour; 2, 24 hours.
     in-out property <int> period;
     callback period-clicked();
@@ -151,21 +168,22 @@ export component MainWindow inherits Window {
     property <float> air: root.animated ? 1 + clamp((max(root.cpu-rpm, 0) - root.flow) / 5000, -0.04, 0.04) : 1;
     property <Page> page: start-compact ? Page.compact : Page.home;
     // The alert is on the home page: never leave it covered by another one.
-    changed stuck => {
-        if (root.stuck) {
+    changed urgent => {
+        if (root.urgent) {
             root.opening = 3;
             root.page = Page.home;
         }
     }
     changed page => { keys.focus(); }
     animate lit-color { duration: Motion.slow; }
-    property <color> lit-color: stuck ? Theme.alert : cpu-rpm < 0 ? Theme.dot : Theme.gold;
+    property <color> lit-color: urgent ? Theme.alert : cpu-rpm < 0 ? Theme.dot : Theme.gold;
 
     title: window-title;
     background: Theme.page;
     default-font-family: "Segoe UI Variable";
     no-frame: compact;
-    always-on-top: compact;
+    // A game may be covering everything when the alert comes.
+    always-on-top: compact || urgent;
     property <length> content-width: compact ? 312px : 800px;
     property <length> content-height: compact ? 72px : 644px;
     width: full ? screen-width : content-width;
@@ -239,10 +257,10 @@ export component MainWindow inherits Window {
                     accessible-role: text;
                 }
                 // While stuck, the note about the mode is in the card below.
-                if root.detail != "" || (root.mode-note != "" && !root.stuck): Label { text: root.detail != "" ? root.detail : root.mode-note; color: Theme.muted; overflow: elide; }
+                if root.detail != "" || (root.mode-note != "" && !root.urgent): Label { text: root.mode-note != "" && (root.detail == "" || root.cpu-rpm >= 0) ? root.mode-note : root.detail; color: Theme.muted; overflow: elide; }
             }
             // The note about the mode needs the room.
-            if root.memory-use != "" && root.mode-note == "" && root.detail == "" && !root.stuck: VerticalLayout {
+            if root.memory-use != "" && root.mode-note == "" && root.detail == "" && !root.urgent: VerticalLayout {
                 alignment: center;
                 Rectangle {
                     height: 36px;
@@ -283,7 +301,28 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.stuck: Rectangle {
+        if root.hibernating >= 0: Rectangle {
+            height: 160px;
+            border-radius: 20px;
+            background: Theme.alert-page;
+            HorizontalLayout {
+                padding: 24px;
+                spacing: 24px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    Label { text: root.hibernating == 0 ? Lang.t("Hibernating now", "Hibernando agora", "Hibernando ahora") : Lang.t("Hibernating in ", "Vai hibernar em ", "Hibernará en ") + root.hibernating + " s"; font-size: 26px; font-weight: 350; accessible-role: text; }
+                    Label { text: Lang.t("The laptop is too hot, or a fan does not turn anymore.", "O notebook está quente demais ou uma ventoinha não gira mais.", "El portátil está demasiado caliente o un ventilador ya no gira."); }
+                    Label { text: Lang.t("What is open is kept for when you turn it on again.", "O que está aberto fica guardado para quando você ligar de novo.", "Lo que está abierto se conserva para cuando lo enciendas."); color: Theme.muted; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button { text: Lang.t("Do not hibernate", "Não hibernar", "No hibernar"); reachable: root.page == Page.home; activated => { root.stay-clicked(); } }
+                }
+            }
+        }
+        if root.stuck && root.hibernating < 0: Rectangle {
             property <bool> arrived;
             init => { self.arrived = true; }
             height: 160px;
@@ -322,12 +361,12 @@ export component MainWindow inherits Window {
                     border-radius: self.width / 2;
                     x: parent.width / 2 + p.radius * root.air * 1px * cos(self.a) - self.width / 2;
                     y: parent.height / 2 + p.radius * root.air * 1px * sin(self.a) - self.height / 2;
-                    background: (p.lit ? root.lit-color : root.stuck ? Theme.alert : Theme.dot).with-alpha(p.strength);
+                    background: (p.lit ? root.lit-color : root.urgent ? Theme.alert : Theme.dot).with-alpha(p.strength);
                 }
                 VerticalLayout {
                     alignment: center;
                     Label { text: Lang.t("CPU", "Processador", "Procesador"); color: Theme.muted; horizontal-alignment: center; }
-                    Degrees { tint: root.hot && !root.stuck ? Theme.gold : Theme.text; unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
+                    Degrees { tint: root.hot && !root.urgent ? Theme.gold : Theme.text; unit: root.unit-symbol; value: root.cpu-c; animated: root.animated; size: 60px; }
                     Label { text: root.cpu-speed; color: Theme.muted; horizontal-alignment: center; }
                     if root.cpu-use != "": Label { text: Lang.t("Usage ", "Uso ", "Uso ") + root.cpu-use; color: Theme.muted; horizontal-alignment: center; }
                 }
@@ -391,12 +430,12 @@ export component MainWindow inherits Window {
             }
         }
 
-        if !root.stuck: Card {
+        if !root.urgent: Card {
             height: 160px;
             opacity: root.opening < 2 ? 0 : 1;
             animate opacity { delay: Motion.on ? 120ms : 0ms; duration: Motion.slow; }
             accessible-role: image;
-            accessible-label: Lang.t("CPU temperature over the last 10 minutes. Now: ", "Temperatura do processador nos últimos 10 minutos. Agora: ", "Temperatura del procesador en los últimos 10 minutos. Ahora: ") + root.cpu-c + Lang.t(" degrees", " graus", " grados");
+            accessible-label: Lang.t("CPU temperature chart. Now: ", "Gráfico da temperatura do processador. Agora: ", "Gráfico de la temperatura del procesador. Ahora: ") + (root.cpu-c > 0 ? root.cpu-c + " " + root.unit-symbol : Lang.t("no reading", "sem leitura", "sin lectura"));
             Label { x: 20px; y: 14px; text: Lang.t("CPU temperature", "Temperatura do processador", "Temperatura del procesador"); font-weight: 600; }
             Choice {
                 x: parent.width - self.width - 20px;
@@ -540,7 +579,7 @@ export component MainWindow inherits Window {
             spacing: 14px;
             alignment: start;
             HorizontalLayout {
-                height: 196px;
+                height: 176px;
                 spacing: 14px;
                 Card {
                     width: 392px;
@@ -554,7 +593,7 @@ export component MainWindow inherits Window {
                 Card {
                     horizontal-stretch: 1;
                     VerticalLayout {
-                        padding: 24px;
+                        padding: 20px;
                         alignment: space-between;
                         HorizontalLayout { alignment: space-between; Label { text: Lang.t("CPU average", "Média do processador", "Media del procesador"); color: Theme.muted; } Label { text: root.average; } }
                         HorizontalLayout { alignment: space-between; Label { text: Lang.t("Graphics card, highest", "Máxima da placa de vídeo", "Máxima de la gráfica"); color: Theme.muted; } Label { text: root.gpu-top; } }
@@ -589,8 +628,26 @@ export component MainWindow inherits Window {
                 }
             }
             Card {
+                VerticalLayout {
+                padding: 16px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 12px;
                 HorizontalLayout {
-                    padding: 20px;
+                    spacing: 20px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        Label { text: Lang.t("Cooling", "Resfriamento", "Refrigeración"); font-weight: 600; }
+                        Label { text: root.health-note; color: root.health-hot ? Theme.text : Theme.muted; overflow: elide; }
+                    }
+                    // Starts the comparison over.
+                    if root.health-known: VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("I cleaned it", "Já limpei", "Ya lo limpié"); reachable: root.page == Page.summary; activated => { root.cleaned-clicked(); } }
+                    }
+                }
+                HorizontalLayout {
                     spacing: 20px;
                     VerticalLayout {
                         horizontal-stretch: 1;
@@ -602,6 +659,7 @@ export component MainWindow inherits Window {
                         alignment: center;
                         Button { text: Lang.t("Open folder", "Abrir pasta", "Abrir carpeta"); reachable: root.page == Page.summary; activated => { root.history-clicked(); } }
                     }
+                }
                 }
             }
         }
@@ -618,13 +676,20 @@ export component MainWindow inherits Window {
             height: 34px;
             Button { text: Lang.t("About", "Sobre", "Acerca de"); reachable: root.page == Page.settings; activated => { root.page = Page.about; } }
         }
-        VerticalLayout {
-            y: 88px;
-            height: parent.height - 88px;
+        Flickable {
+        y: 88px;
+        width: parent.width;
+        height: parent.height - 88px;
+        content-height: choices.preferred-height;
+        // The answer at the end opens into view. Rows that come in before the page is open do not.
+        property <length> tall: choices.preferred-height;
+        changed tall => { self.content-y = root.page != Page.settings ? 0px : min(0px, self.height - self.tall); }
+        choices := VerticalLayout {
+            width: parent.width;
             padding: 22px;
             padding-top: 0px;
             padding-bottom: 14px;
-            // One more row on tested laptops: tighter, so that the open question still fits.
+            // More rows on tested laptops: tighter, so that they fit without scrolling.
             spacing: root.modes-available ? 10px : 14px;
             alignment: start;
             HorizontalLayout {
@@ -708,38 +773,75 @@ export component MainWindow inherits Window {
                     }
                     if root.modes-available: HorizontalLayout {
                         spacing: 20px;
-                        Label { text: Lang.t("Turn G-Mode on if the CPU fan gets stuck", "Ligar o G-Mode se a ventoinha da CPU travar", "Activar G-Mode si el ventilador de la CPU se atasca"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: Lang.t("Cool the CPU with G-Mode above ", "Esfriar com o G-Mode acima de ", "Enfriar con G-Mode por encima de ") + (root.unit == 1 ? "194 °F" : "90 °C"); font-weight: 600; }
+                            Label { text: Lang.t("Balanced comes back by itself at ", "O Equilibrado volta sozinho em ", "Equilibrado vuelve solo a ") + (root.unit == 1 ? "158 °F." : "70 °C."); color: Theme.muted; }
+                        }
                         VerticalLayout {
                             alignment: center;
-                            Toggle { label: Lang.t("Turn G-Mode on if the CPU fan gets stuck", "Ligar o G-Mode se a ventoinha da CPU travar", "Activar G-Mode si el ventilador de la CPU se atasca"); on: root.rescue; reachable: root.page == Page.settings; toggled => { root.rescue-clicked(); } }
+                            Toggle { label: Lang.t("Cool the CPU with G-Mode above ", "Esfriar com o G-Mode acima de ", "Enfriar con G-Mode por encima de ") + (root.unit == 1 ? "194 °F" : "90 °C"); on: root.cool; reachable: root.page == Page.settings; toggled => { root.cool-clicked(); } }
                         }
                     }
-                }
-            }
-            Card {
-                HorizontalLayout {
-                    padding: 20px;
-                    spacing: 20px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-                        Label { text: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); font-weight: 600; }
-                        Label {
-                            text: root.startup-refused ? Lang.t("Windows did not accept the change.", "O Windows não aceitou a mudança.", "Windows no aceptó el cambio.") : root.startup == 0 ? Lang.t("Available after installing FanSentry.", "Disponível depois de instalar o FanSentry.", "Disponible después de instalar FanSentry.") : Lang.t("Keeps watching the fans, near the clock.", "Fica vigiando as ventoinhas, perto do relógio.", "Vigila los ventiladores, cerca del reloj.");
-                            color: Theme.muted;
+                    if root.modes-available: HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: Lang.t("Try to restart a fan that stops", "Tentar religar uma ventoinha que parar", "Intentar reactivar un ventilador que se detenga"); font-weight: 600; }
+                            Label { text: Lang.t("Only in Balanced: sends it again and, if that is not enough, G-Mode comes on and stays.", "Só no Equilibrado: reenvia o modo e, se não bastar, liga o G-Mode, que fica.", "Solo en Equilibrado: reenvía el modo y, si no basta, activa G-Mode, que se queda."); color: Theme.muted; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Try to restart a fan that stops", "Tentar religar uma ventoinha que parar", "Intentar reactivar un ventilador que se detenga"); on: root.restart; reachable: root.page == Page.settings; toggled => { root.restart-clicked(); } }
                         }
                     }
-                    if root.startup != 0: VerticalLayout {
-                        alignment: center;
-                        Toggle { label: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); on: root.startup == 2; reachable: root.page == Page.settings; toggled => { root.startup-clicked(root.startup != 2); } }
+                    if root.modes-available: HorizontalLayout {
+                        spacing: 20px;
+                        Label { text: Lang.t("Turn G-Mode on if the CPU fan stays slow", "Ligar o G-Mode se a ventoinha da CPU ficar lenta", "Activar G-Mode si el ventilador de la CPU sigue lento"); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Turn G-Mode on if the CPU fan stays slow", "Ligar o G-Mode se a ventoinha da CPU ficar lenta", "Activar G-Mode si el ventilador de la CPU sigue lento"); on: root.rescue; reachable: root.page == Page.settings; toggled => { root.rescue-clicked(); } }
+                        }
+                    }
+                    if root.modes-available && root.can-hibernate: HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: Lang.t("Hibernate in an emergency", "Hibernar em uma emergência", "Hibernar en una emergencia"); font-weight: 600; }
+                            Label { text: Lang.t("If a fan stays stopped or the CPU nears ", "Se uma ventoinha não voltar ou a CPU chegar perto de ", "Si un ventilador no vuelve o la CPU se acerca a ") + (root.unit == 1 ? "212 °F" : "100 °C") + Lang.t(". You have 60 s to cancel.", ". Você tem 60 s para cancelar.", ". Tienes 60 s para cancelar."); color: Theme.muted; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Hibernate in an emergency", "Hibernar em uma emergência", "Hibernar en una emergencia"); on: root.hibernate; reachable: root.page == Page.settings; toggled => { root.hibernate-clicked(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); font-weight: 600; }
+                            Label {
+                                text: root.startup-refused ? Lang.t("Windows did not accept the change.", "O Windows não aceitou a mudança.", "Windows no aceptó el cambio.") : root.startup == 0 ? Lang.t("Available after installing FanSentry.", "Disponível depois de instalar o FanSentry.", "Disponible después de instalar FanSentry.") : Lang.t("Keeps watching the fans, near the clock.", "Fica vigiando as ventoinhas, perto do relógio.", "Vigila los ventiladores, cerca del reloj.");
+                                color: Theme.muted;
+                            }
+                        }
+                        if root.startup != 0: VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); on: root.startup == 2; reachable: root.page == Page.settings; toggled => { root.startup-clicked(root.startup != 2); } }
+                        }
                     }
                 }
             }
             Question {
                 reachable: root.page == Page.settings;
                 title: Lang.t("What if a fan does not speed up?", "E se uma ventoinha não acelerar?", "¿Y si un ventilador no acelera?");
-                answer: Lang.t("FanSentry warns you if the CPU stays hot with a slow fan for 20 seconds. Save your work, shut down, unplug the charger and hold the power button for 30 seconds.", "O FanSentry avisa se o processador ficar quente com a ventoinha lenta por 20 segundos. Salve seu trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "FanSentry te avisa si el procesador sigue caliente con el ventilador lento durante 20 segundos. Guarda tu trabajo, apaga, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.");
+                answer: Lang.t("FanSentry warns you if the CPU stays hot with a slow fan for 20 seconds, or a stopped one for 10. Save your work, shut down, unplug the charger and hold the power button for 30 seconds.", "O FanSentry avisa se o processador ficar quente com a ventoinha lenta por 20 segundos, ou parada por 10. Salve seu trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.", "FanSentry te avisa si el procesador sigue caliente con el ventilador lento durante 20 segundos, o parado durante 10. Guarda tu trabajo, apaga, desconecta el cargador y mantén pulsado el botón de encendido 30 segundos.");
             }
+        }
         }
     }
 

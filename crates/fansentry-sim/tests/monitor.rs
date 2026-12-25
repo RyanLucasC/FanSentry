@@ -12,6 +12,9 @@ use std::thread;
 const NO_RULES: Rules = Rules {
     conflict: || false,
     rescue: || false,
+    restart: || false,
+    cool: || false,
+    hibernate: || false,
 };
 
 fn start(
@@ -108,7 +111,7 @@ fn load() -> Connect {
 
 /// First snapshot that satisfies the condition.
 fn wait_for(snapshots: &Receiver<Snapshot>, found: impl Fn(&Snapshot) -> bool) -> Snapshot {
-    for _ in 0..20 {
+    for _ in 0..90 {
         let r = snapshots.recv_timeout(DEADLINE).unwrap();
         if found(&r) {
             return r;
@@ -247,7 +250,7 @@ fn a_stuck_fan_turns_g_mode_on_only_with_permission() {
         (State::Stuck, Some(Mode::GMode))
     );
     let r = snapshots.recv_timeout(DEADLINE).unwrap();
-    assert!(r.modes.rescued && r.reading.profile == Some(Profile::GMode));
+    assert!(r.modes.cooling && r.reading.profile == Some(Profile::GMode));
     drop(controls);
     t.join().unwrap();
 }
@@ -272,6 +275,167 @@ fn a_failed_rescue_is_not_repeated() {
     }
     drop(controls);
     t.join().unwrap();
+}
+
+#[test]
+fn a_hot_cpu_is_cooled_with_g_mode() {
+    let rules = Rules {
+        cool: || true,
+        ..NO_RULES
+    };
+    let hot: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::Hot))));
+    let (controls, snapshots, t) = start_with(hot, Vec::new(), rules);
+    let (sent, r) = sent_until(&snapshots, |r| r.modes.cooling);
+    assert_eq!(sent, [Mode::GMode]);
+    assert!(!r.modes.rescued && r.modes.problem.is_none());
+    let (sent, r) = sent_until(&snapshots, |r| {
+        r.reading.profile == Some(Profile::Balanced) && r.modes.switching.is_none()
+    });
+    assert_eq!(sent, [Mode::Balanced]);
+    assert!(!r.modes.cooling);
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn nothing_is_sent_right_after_waking_up() {
+    let (controls, snapshots, t) = start_with(stopped(None), Vec::new(), RESTART);
+    let (sent, _) = sent_until(&snapshots, |r| r.state == State::Suspected);
+    assert_eq!(sent, []);
+    controls.send(Control::Suspend).unwrap();
+    controls.send(Control::Resume).unwrap();
+    let woke = std::time::Instant::now();
+    let first = snapshots.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert_eq!(first.modes.switching, None);
+    let (sent, _) = sent_until(&snapshots, |r| r.modes.restarted);
+    assert_eq!(sent, [Mode::Balanced]);
+    // The firmware rests for 10 s, and only then the 6 s at 0 RPM start to count.
+    assert!(woke.elapsed() >= Duration::from_secs(16));
+    drop(controls);
+    t.join().unwrap();
+}
+
+fn stopped(fault: Option<Fault>) -> Connect {
+    Box::new(move || {
+        let mut s = Simulator::new(Scenario::Stopped);
+        s.fault = fault;
+        Ok(Box::new(s))
+    })
+}
+
+const RESTART: Rules = Rules {
+    restart: || true,
+    ..NO_RULES
+};
+
+/// The modes FanSentry sent by itself, until the snapshot that satisfies the condition.
+fn sent_until(
+    snapshots: &Receiver<Snapshot>,
+    found: impl Fn(&Snapshot) -> bool,
+) -> (Vec<Mode>, Snapshot) {
+    let sent = std::cell::RefCell::new(Vec::new());
+    let last = wait_for(snapshots, |r| {
+        sent.borrow_mut().extend(r.modes.switching);
+        found(r)
+    });
+    (sent.into_inner(), last)
+}
+
+#[test]
+fn a_stopped_fan_gets_balanced_again() {
+    let (controls, snapshots, t) = start_with(stopped(None), Vec::new(), RESTART);
+    let (sent, r) = sent_until(&snapshots, |r| r.reading.cpu_rpm > Some(0));
+    assert_eq!(sent, [Mode::Balanced]);
+    assert!(r.modes.restarted && !r.modes.rescued);
+    assert_eq!(r.reading.profile, Some(Profile::Balanced));
+    assert_eq!((r.state, r.modes.problem), (State::Normal, None));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn g_mode_comes_only_after_balanced_did_not_help() {
+    // Even with the other option on, Balanced goes first.
+    let rules = Rules {
+        rescue: || true,
+        ..RESTART
+    };
+    let fault = Some(Fault::OnlyGModeTurns);
+    let (controls, snapshots, t) = start_with(stopped(fault), Vec::new(), rules);
+    let (sent, r) = sent_until(&snapshots, |r| r.reading.cpu_rpm > Some(0));
+    assert_eq!(sent, [Mode::Balanced, Mode::GMode]);
+    assert!(r.modes.rescued && !r.modes.restarted);
+    assert_eq!(r.reading.profile, Some(Profile::GMode));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_stopped_graphics_card_fan_gets_balanced_again() {
+    let connect: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::GpuFanStopped))));
+    let (controls, snapshots, t) = start_with(connect, Vec::new(), RESTART);
+    let (sent, r) = sent_until(&snapshots, |r| r.reading.gpu_rpm > Some(0));
+    assert_eq!(sent, [Mode::Balanced]);
+    assert_eq!(r.state, State::Normal);
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// Two monitors at the same time: the wait is long.
+#[test]
+fn fans_that_never_come_back_hibernate_the_laptop_unless_the_person_cancels() {
+    let rules = Rules {
+        hibernate: || true,
+        ..RESTART
+    };
+    let connect = || -> Connect { Box::new(|| Ok(Box::new(Simulator::new(Scenario::Emergency)))) };
+    let (controls, snapshots, t) = start_with(connect(), Vec::new(), rules);
+    let (other, canceled, u) = start_with(connect(), Vec::new(), rules);
+    let (sent, r) = sent_until(&snapshots, |r| r.modes.hibernating.is_some());
+    assert_eq!(sent[..2], [Mode::Balanced, Mode::GMode]);
+    assert!(r.modes.hibernating >= Some(50));
+    wait_for(&canceled, |r| r.modes.hibernating.is_some());
+    other.send(Control::Stay).unwrap();
+    wait_for(&canceled, |r| r.modes.hibernating.is_none());
+    wait_for(&snapshots, |r| r.modes.hibernating == Some(0));
+    // Said only once.
+    let next = snapshots.recv_timeout(DEADLINE * 8).unwrap();
+    assert_eq!(next.modes.hibernating, None);
+    while let Ok(r) = canceled.try_recv() {
+        assert_eq!(r.modes.hibernating, None);
+    }
+    drop((controls, other));
+    t.join().unwrap();
+    u.join().unwrap();
+}
+
+#[test]
+fn a_refused_command_does_not_stop_the_tries() {
+    let refuses = stopped(Some(Fault::Refuses));
+    let (controls, snapshots, t) = start_with(refuses, Vec::new(), RESTART);
+    let (sent, r) = sent_until(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
+    assert_eq!(sent, [Mode::Balanced, Mode::GMode]);
+    assert!(!r.modes.restarted && r.modes.problem == Some(SwitchError::Refused));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn a_stopped_fan_is_left_alone_without_permission_or_with_the_other_program_open() {
+    let conflict = Rules {
+        conflict: || true,
+        ..RESTART
+    };
+    for rules in [NO_RULES, conflict] {
+        let (controls, snapshots, t) = start_with(stopped(None), Vec::new(), rules);
+        wait_for(&snapshots, |r| r.state == State::Stuck);
+        for _ in 0..3 {
+            let r = snapshots.recv_timeout(DEADLINE).unwrap();
+            assert_eq!((r.state, r.modes.switching), (State::Stuck, None));
+        }
+        drop(controls);
+        t.join().unwrap();
+    }
 }
 
 #[test]

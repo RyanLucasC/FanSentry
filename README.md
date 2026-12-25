@@ -34,7 +34,7 @@ Dell's official program for these laptops, Alienware Command Center, does a lot.
 ## What it does
 
 - **Balanced or G-Mode:** one click in the window or in the tray menu. Only on the Dell G15 5515.
-- **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel.
+- **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel. After a few weeks, it also says if the laptop runs hotter than before for the same work, a sign that it may need cleaning.
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
 - **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
 - **Games:** changes the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards.
@@ -42,7 +42,7 @@ Dell's official program for these laptops, Alienware Command Center, does a lot.
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
 - **Three languages:** English, Brazilian Portuguese and Spanish.
 
-**It only changes the mode when you choose to.** Each change is checked, and a failure is shown. The switch was tested once on the real G15 5515, on December 24, 2026, in both directions. On other models FanSentry only reads the fans.
+**It only changes the mode when you choose to, except to help a stopped CPU fan.** You can turn that off in Settings. Each change is checked, and a failure is shown. The switch was tested twice on the real G15 5515, on December 24, 2026, in both directions. On other models FanSentry only reads the fans.
 
 Both modes belong to the laptop, which keeps driving the fans even if FanSentry closes. FanSentry never sets a fan speed itself. It uses no network, collects no data and installs no driver.
 
@@ -72,9 +72,15 @@ On the G15 5515, if the CPU stays at 85 °C or more with its fan below 3,000 RPM
 
 On other models the limit is 40% of the maximum speed the laptop reports. In quiet profiles it is 1,000 RPM. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
 
-This alert was tested in simulation, not with a fan that was really stuck. On the G15 5515 it also showed up under heavy use, when Balanced took up to 3 minutes to speed the fan up, and went away by itself. The graphics card fan is shown, but does not raise this alert yet. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
+On the G15 5515 the fans can stop by themselves in Balanced: it happened on the maintainer's laptop after turning it on, and [other owners report](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) fans that only turn again after G-Mode is switched on and off. In 4.5 hours with Alienware Command Center in its Custom profile they did not stop, so if that works for you, keep it. If either fan stays at 0 RPM for 6 seconds, even with a cool CPU, FanSentry sends Balanced again and, if that is not enough, turns G-Mode on. G-Mode then stays on until you choose Balanced. At 75 °C or more, 10 seconds at 0 RPM also raise the alert. This only happens in Balanced, is on by default and can be turned off in Settings. On the maintainer's laptop, G-Mode got both fans going in about 6 seconds, twice. Sending Balanced again did not help the one time it was seen.
 
-An option in Settings, off by default, turns G-Mode on once when this happens to the CPU fan. It was only tested in simulation. Whether that frees a stuck fan on the G15 5515 is not known yet.
+**Last resort:** on the G15 5515, if a fan stays at 0 RPM for 45 seconds with the laptop at 75 °C or more, or the CPU stays at 98 °C or more for 10 seconds, FanSentry opens its window, counts 60 seconds and **hibernates the laptop**, which keeps what is open. You can cancel, and it can be turned off in Settings. The countdown ends by itself if the problem does. The real hibernation was not tested yet.
+
+On the G15 5515 this alert showed up under heavy use, when Balanced took up to 3 minutes to speed the fan up, and went away by itself. The graphics card fan only raises an alert when it stops: nobody measured yet how slow is too slow for it. To see it, run `fansentry-tray.exe --simulate stuck` and wait 20 seconds.
+
+On the G15 5515, if the CPU stays above 90 °C for 10 seconds in Balanced, FanSentry turns G-Mode on to cool it, and goes back to Balanced once it stays at 70 °C or less for 30 seconds. It never turns off a G-Mode you chose. If you go back to Balanced while the CPU is still hot, it waits for it to cool to 80 °C before acting again. If you close FanSentry in the middle, G-Mode stays on. This is on by default and can be turned off in Settings. The return at 70 °C was only tested in simulation.
+
+Another option in Settings, on by default, turns G-Mode on when the alert is for a slow CPU fan, and goes back to Balanced in the same way. On the maintainer's laptop the fan sped up every time, in about 10 seconds.
 
 </details>
 
@@ -129,7 +135,7 @@ The simulator runs on any Windows 11 PC, without administrator rights:
 .\fansentry-tray.exe --simulate load
 ```
 
-Scenarios: `idle`, `load`, `g-mode`, `stuck`, `silent`, `faulty`, `other-model` and `mode-fails`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
+Scenarios: `idle`, `load`, `g-mode`, `stuck`, `stopped`, `gpu-stopped`, `emergency` (it never hibernates for real), `hot`, `silent`, `faulty`, `other-model` and `mode-fails`. Add `--lang en`, `--lang pt` or `--lang es` to choose the language for that run.
 
 ## Use it in the terminal
 

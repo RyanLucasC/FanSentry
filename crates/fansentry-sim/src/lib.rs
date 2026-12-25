@@ -9,6 +9,15 @@ pub enum Scenario {
     Load,
     GMode,
     Stuck,
+    /// Both fans at 0 RPM in Balanced, as seen after turning the laptop on. Sending the mode again
+    /// gets them going, which is a guess about the real one.
+    Stopped,
+    /// Only the graphics card fan stopped.
+    GpuFanStopped,
+    /// Both fans stopped, whatever the mode, and the CPU goes on heating up.
+    Emergency,
+    /// Too hot in Balanced, and cool enough in G-Mode to go back.
+    Hot,
     /// Dell's interface stopped replying.
     Silent,
     /// The firmware returns numbers that make no sense.
@@ -20,11 +29,15 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [(&'static str, Scenario); 8] = [
+    pub const ALL: [(&'static str, Scenario); 12] = [
         ("idle", Scenario::Idle),
         ("load", Scenario::Load),
         ("g-mode", Scenario::GMode),
         ("stuck", Scenario::Stuck),
+        ("stopped", Scenario::Stopped),
+        ("gpu-stopped", Scenario::GpuFanStopped),
+        ("emergency", Scenario::Emergency),
+        ("hot", Scenario::Hot),
         ("silent", Scenario::Silent),
         ("faulty", Scenario::Faulty),
         ("other-model", Scenario::OtherModel),
@@ -52,6 +65,8 @@ pub enum Fault {
     GoesSilent,
     /// The mode changes, but the fans stay at the same speed.
     FansStay,
+    /// Stopped fans stay stopped in Balanced, and only G-Mode gets them going.
+    OnlyGModeTurns,
     /// The mode changes and the fans really stop.
     FansStop,
 }
@@ -156,6 +171,10 @@ impl Source for Simulator {
             Scenario::Load | Scenario::ModeFails => (90, 74, 3_400, 3_100, 0x97, 0),
             Scenario::GMode => (82, 68, 5_000, 4_700, 0xAB, 1),
             Scenario::Stuck => (91, 78, 2_800, 2_500, 0x97, 0),
+            Scenario::Stopped => (80, 60, 0, 0, 0x97, 0),
+            Scenario::GpuFanStopped => (78, 72, 2_900, 0, 0x97, 0),
+            Scenario::Emergency => (96, 80, 0, 0, 0x97, 0),
+            Scenario::Hot => (94, 78, 3_600, 3_300, 0x97, 0),
             Scenario::Silent => return Err(ReadError::NoReply),
             Scenario::OtherModel => {
                 return Ok(match (query, argument) {
@@ -177,8 +196,15 @@ impl Source for Simulator {
             (profile, g) = mode;
             if self.fault != Some(Fault::FansStay) {
                 (cpu, cpu_speed, gpu_speed) = match (profile, self.scenario) {
+                    (_, Scenario::Emergency) => (cpu, cpu_speed, gpu_speed),
+                    (0xAB, Scenario::Hot) => (68, 5_000, 4_700),
                     (0xAB, _) => (cpu.min(82), 5_000, 4_700),
                     (_, Scenario::GMode) => (88, 3_400, 3_100),
+                    (_, Scenario::Stopped | Scenario::GpuFanStopped)
+                        if self.fault != Some(Fault::OnlyGModeTurns) =>
+                    {
+                        (72, 2_500, 2_500)
+                    }
                     _ => (cpu, cpu_speed, gpu_speed),
                 };
             }

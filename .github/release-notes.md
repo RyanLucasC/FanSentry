@@ -1,9 +1,18 @@
 Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 5515 it can also switch between Balanced and G-Mode, when you choose to. On other models it only reads. In English, Brazilian Portuguese and Spanish.
 
-**New in 0.5.1:**
+**New in 0.5.2**, all on the G15 5515 only:
+
+- **A stopped fan gets help.** If either fan stays at 0 RPM for 6 seconds in Balanced, FanSentry sends Balanced again and, if that is not enough, turns G-Mode on, which stays until you choose Balanced. On the maintainer's laptop G-Mode got both fans going, twice. The current rules were only tested in simulation.
+- **A hot CPU or a slow fan turns G-Mode on.** Above 90 °C for 10 seconds, or with the alert for a slow CPU fan. Balanced comes back after 30 seconds at 70 °C or less.
+- **Emergency hibernation.** If a fan stays stopped with the laptop hot, or the CPU stays at 98 °C or more, FanSentry counts 60 seconds and hibernates the laptop. You can cancel. **The real hibernation was not tested yet.**
+- **An alert for the graphics card fan** when it stops.
+- **A cooling report** in Summary. After about 14 days of use, it compares the temperature with the first days and says if the laptop may need cleaning.
+
+The three protections are **on by default** and can be turned off in Settings. With Alienware Command Center open, FanSentry does not change the mode. It can still hibernate in an emergency.
+
+**Added in 0.5.1:**
 
 - Balanced and G-Mode, in the window and in the tray menu, only on the G15 5515. Each change is checked and a failure is shown. It was tested once on the real laptop, in both directions. The failures were only tested in simulation.
-- An option, off by default, to turn G-Mode on once if the CPU fan gets stuck. Only tested in simulation.
 - A small process opens FanSentry again if it crashes.
 - The maximize button opens full screen.
 - Fixes from a review of the whole project. FanSentry connects again by itself if Dell's interface restarts, and closes in an orderly way when updated or removed.
@@ -21,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 The executable is not digitally signed, so Windows may show "Unknown publisher". To check that the file came from this repository:
 
 ```powershell
-gh attestation verify FanSentry-0.5.1-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.5.2-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#before-you-install).

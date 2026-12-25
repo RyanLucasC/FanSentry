@@ -1,7 +1,7 @@
 use crate::registry;
 use crate::system::{self, Address};
 use std::mem::transmute;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use windows::core::{s, w, GUID, PCWSTR};
 use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -128,6 +128,7 @@ pub fn set_power_mode(mode: PowerMode) -> bool {
 /// Changes the mode for a game, first saving in the registry how to undo it, so that not even a
 /// crash leaves it changed forever. Returns whether the mode is now the one asked for.
 pub fn enter_power(mode: PowerMode) -> bool {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     enter(&Windows, mode)
 }
 
@@ -136,8 +137,13 @@ pub fn enter_power(mode: PowerMode) -> bool {
 ///
 /// Returns `false` if it could not be undone yet. It stays saved: try again later.
 pub fn leave_power() -> bool {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     leave(&Windows)
 }
+
+/// Windows closing calls [`leave_power`] from another thread. In the middle of an `enter_power` it
+/// would erase the way back just before the mode changed.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// What the switching needs from Windows, so that it can be tested without changing this PC.
 trait System {
@@ -145,6 +151,8 @@ trait System {
     fn available(&self) -> bool;
     fn source(&self) -> Option<PowerSource>;
     fn get(&self, source: PowerSource) -> Option<PowerMode>;
+    /// Did some other program choose a mode that is not one of the three?
+    fn is_foreign(&self, source: PowerSource) -> bool;
     fn set(&self, source: PowerSource, mode: PowerMode) -> bool;
     fn pending(&self) -> Option<Restore>;
     /// Returns whether it was saved, or erased if `None`.
@@ -180,7 +188,8 @@ fn leave(system: &impl System) -> bool {
         return true;
     };
     let Some(now) = system.get(restore.source()) else {
-        return false;
+        // Changed by someone else since: not ours to undo.
+        return system.is_foreign(restore.source()) && system.save_pending(None);
     };
     let undone = restore
         .target(now)
@@ -236,6 +245,18 @@ fn library() -> Option<&'static Library> {
     LIBRARY.get_or_init(load).as_ref()
 }
 
+/// The identifier Windows has now. `None` when it does not answer.
+fn configured(source: PowerSource) -> Option<GUID> {
+    let library = library()?;
+    let get = match source {
+        PowerSource::PluggedIn => library.get_plugged,
+        PowerSource::Battery => library.get_battery,
+    };
+    let mut guid = GUID::from_u128(u128::MAX);
+    // SAFETY: the function only fills the identifier.
+    (unsafe { get(&mut guid) } == 0).then_some(guid)
+}
+
 struct Windows;
 
 impl System for Windows {
@@ -279,16 +300,12 @@ impl System for Windows {
     }
 
     fn get(&self, source: PowerSource) -> Option<PowerMode> {
-        let library = library()?;
-        let get = match source {
-            PowerSource::PluggedIn => library.get_plugged,
-            PowerSource::Battery => library.get_battery,
-        };
-        let mut guid = GUID::from_u128(u128::MAX);
-        // SAFETY: the function only fills the identifier.
-        let r = unsafe { get(&mut guid) };
-        let mode = PowerMode::ALL.into_iter().find(|m| m.guid() == guid);
-        (r == 0).then_some(mode)?
+        let guid = configured(source)?;
+        PowerMode::ALL.into_iter().find(|m| m.guid() == guid)
+    }
+
+    fn is_foreign(&self, source: PowerSource) -> bool {
+        configured(source).is_some_and(|guid| PowerMode::ALL.iter().all(|m| m.guid() != guid))
     }
 
     fn set(&self, source: PowerSource, mode: PowerMode) -> bool {
@@ -330,6 +347,7 @@ mod tests {
         battery: Cell<Option<PowerMode>>,
         accepts: Cell<bool>,
         saves: Cell<bool>,
+        foreign: Cell<bool>,
         saved: RefCell<Option<String>>,
     }
 
@@ -342,6 +360,7 @@ mod tests {
                 battery: Some(Efficiency).into(),
                 accepts: true.into(),
                 saves: true.into(),
+                foreign: false.into(),
                 saved: None.into(),
             }
         }
@@ -367,6 +386,9 @@ mod tests {
                 PluggedIn => self.plugged.get(),
                 Battery => self.battery.get(),
             }
+        }
+        fn is_foreign(&self, _: PowerSource) -> bool {
+            self.foreign.get()
         }
         fn set(&self, source: PowerSource, mode: PowerMode) -> bool {
             // Nothing may change without the way back already saved.
@@ -463,6 +485,16 @@ mod tests {
         assert!(leave(&f));
         assert_eq!(f.plugged.get(), Some(Balanced));
         assert!(f.clean());
+    }
+
+    #[test]
+    fn a_mode_of_another_program_is_left_alone() {
+        let f = Fake::new();
+        assert!(enter(&f, Performance));
+        f.plugged.set(None);
+        f.foreign.set(true);
+        assert!(leave(&f));
+        assert!(f.clean() && f.plugged.get().is_none());
     }
 
     #[test]

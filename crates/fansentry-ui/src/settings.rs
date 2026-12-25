@@ -20,6 +20,11 @@ pub struct Actions {
     pub save_heat_limit: fn(Option<u8>),
     pub save_tray_number: fn(bool),
     pub save_rescue: fn(bool),
+    pub save_restart: fn(bool),
+    pub save_cool: fn(bool),
+    pub save_hibernate: fn(bool),
+    /// The person cleaned the fans.
+    pub mark_cleaned: fn(),
 }
 
 /// Choices saved earlier.
@@ -29,6 +34,12 @@ pub struct Saved {
     pub tray_number: bool,
     /// Turn G-Mode on when a fan gets stuck?
     pub rescue: bool,
+    /// Get the CPU fan going again if it stops?
+    pub restart: bool,
+    /// Cool a hot CPU with G-Mode?
+    pub cool: bool,
+    /// Hibernate in an emergency? `None` when Windows cannot hibernate.
+    pub hibernate: Option<bool>,
     /// Starts as the compact window, for a game.
     pub compact: bool,
 }
@@ -61,6 +72,10 @@ pub fn connect(
     window.set_heat(position(&HEAT_LIMITS, &saved.heat_limit));
     window.set_tray_number(saved.tray_number);
     window.set_rescue(saved.rescue);
+    window.set_restart(saved.restart);
+    window.set_cool(saved.cool);
+    window.set_can_hibernate(saved.hibernate.is_some());
+    window.set_hibernate(saved.hibernate.unwrap_or_default());
     window.set_startup(startup as i32);
     let choices = Rc::new(Choices {
         theme: Cell::new(saved.theme),
@@ -133,6 +148,36 @@ pub fn connect(
                 let on = !window.get_rescue();
                 (actions.save_rescue)(on);
                 window.set_rescue(on);
+            }
+        }
+    });
+    window.on_restart_clicked({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let on = !window.get_restart();
+                (actions.save_restart)(on);
+                window.set_restart(on);
+            }
+        }
+    });
+    window.on_cool_clicked({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let on = !window.get_cool();
+                (actions.save_cool)(on);
+                window.set_cool(on);
+            }
+        }
+    });
+    window.on_hibernate_clicked({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let on = !window.get_hibernate();
+                (actions.save_hibernate)(on);
+                window.set_hibernate(on);
             }
         }
     });

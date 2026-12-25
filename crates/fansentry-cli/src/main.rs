@@ -24,7 +24,7 @@ Options for record:
 
 For both commands:
   --simulate SCENARIO              uses a simulated laptop:
-                                   idle, load, g-mode, stuck, silent, faulty, other-model or mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model or mode-fails
   --lang en|pt|es                  language (default: the one chosen in the window, or Windows')
 
 These commands only read. They change nothing on the laptop.";
@@ -41,7 +41,7 @@ Opções de record:
 
 Nos dois comandos:
   --simulate CENARIO               usa um notebook simulado:
-                                   idle, load, g-mode, stuck, silent, faulty, other-model ou mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model ou mode-fails
   --lang en|pt|es                  idioma (padrão: o escolhido na janela, ou o do Windows)
 
 Estes comandos só leem. Eles não mudam nada no notebook.";
@@ -58,7 +58,7 @@ Opciones de record:
 
 En los dos comandos:
   --simulate ESCENARIO             usa un portátil simulado:
-                                   idle, load, g-mode, stuck, silent, faulty, other-model o mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model o mode-fails
   --lang en|pt|es                  idioma (por defecto: el elegido en la ventana, o el de Windows)
 
 Estos comandos solo leen. No cambian nada en el portátil.";
@@ -419,6 +419,14 @@ fn notify(state: State) {
             "\nATENCIÓN: el ventilador de la CPU puede estar atascado. La CPU está caliente y el ventilador no acelera.\n\
              Guarda tu trabajo. Si no mejora: apaga el portátil, desconecta el cargador y\n\
              mantén pulsado el botón de encendido 30 segundos.\n"
+        ),
+        State::GpuFanStopped => say!(
+            "\nWARNING: the graphics card fan is at 0 RPM with the laptop warm.\n\
+             Save your work. If it does not turn again, shut down the laptop.\n",
+            "\nATENÇÃO: a ventoinha da placa de vídeo está em 0 RPM com o notebook quente.\n\
+             Salve seu trabalho. Se ela não voltar a girar, desligue o notebook.\n",
+            "\nATENCIÓN: el ventilador de la gráfica está a 0 RPM con el portátil caliente.\n\
+             Guarda tu trabajo. Si no vuelve a girar, apaga el portátil.\n"
         ),
         State::NoReading => say!("\nWARNING: several readings in a row failed. There is no way to tell whether the fans are fine.\n", "\nATENÇÃO: várias leituras seguidas falharam. Não dá para saber se as ventoinhas estão bem.\n", "\nATENCIÓN: fallaron varias lecturas seguidas. No se puede saber si los ventiladores están bien.\n"
         ),

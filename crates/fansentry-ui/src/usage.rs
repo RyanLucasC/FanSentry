@@ -57,21 +57,23 @@ pub fn watch(simulated: bool, visible: Arc<AtomicBool>, output: Sender<Usage>) {
     });
 }
 
-struct Meter {
+pub struct Meter {
     /// Idle and total processor time at the last reading.
     cpu: Option<(u64, u64)>,
     gpu: Option<Gpu>,
 }
 
 impl Meter {
-    fn new() -> Meter {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Meter {
         Meter {
             cpu: cpu_times(),
             gpu: Gpu::open(),
         }
     }
 
-    fn read(&mut self) -> Usage {
+    /// Since the last time.
+    pub fn read(&mut self) -> Usage {
         let now = cpu_times();
         let cpu = self.cpu.zip(now).and_then(|(old, new)| busy(old, new));
         self.cpu = now;

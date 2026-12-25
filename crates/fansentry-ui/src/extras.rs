@@ -8,7 +8,7 @@ use fansentry_lights::{
     colors_at, Color, Effect, LightThemes, OnBattery, Scene, Speed, MAX_THEMES, ZONES,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -207,15 +207,23 @@ fn connect_lights(window: &MainWindow, link: &Link) {
         });
     });
     let l = link.clone();
+    let last = Cell::new(None);
     window.on_theme_removed(move |i| {
         l.with(|p, window| {
-            if (i as usize) < p.extras.themes.0.len() {
+            if !is_repeated(&last) && (i as usize) < p.extras.themes.0.len() {
                 p.extras.themes.0.remove(i as usize);
                 (p.extras.save_themes)(&p.extras.themes);
                 show_themes(window, &p.extras.themes);
             }
         });
     });
+}
+
+/// The second click of a double click: another item is already under the pointer.
+fn is_repeated(last: &Cell<Option<Instant>>) -> bool {
+    let now = Instant::now();
+    last.replace(Some(now))
+        .is_some_and(|at| now - at < Duration::from_millis(500))
 }
 
 fn connect_games(window: &MainWindow, link: &Link) {
@@ -257,8 +265,12 @@ fn connect_games(window: &MainWindow, link: &Link) {
         });
     });
     let l = link.clone();
+    let last = Cell::new(None);
     window.on_game_removed(move |i| {
         l.with(|p, _| {
+            if is_repeated(&last) {
+                return;
+            }
             p.edit(|rules| {
                 if (i as usize) < rules.0.len() {
                     rules.0.remove(i as usize);

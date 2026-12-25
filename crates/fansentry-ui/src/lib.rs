@@ -2,11 +2,11 @@
 
 use fansentry_core::monitor::{self, Connect, Control, Snapshot, Watchdog};
 use fansentry_core::{
-    each_since, is_measured, recent, temperature, tr, trf, HeatWarning, Language, State, Unit,
-    HEAT_LIMITS, VERSION,
+    each_since, is_measured, recent, temperature, tr, trf, Health, HeatWarning, Language, State,
+    Unit, HEAT_LIMITS, VERSION,
 };
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +24,7 @@ pub mod icon;
 mod modes;
 mod settings;
 mod text;
-mod usage;
+pub mod usage;
 mod wheel;
 use chart::{bar_height, Charts, Series, BARS, GAP, PERIOD, SPEED_TOP};
 use day::{Day, DAY, RANGES};
@@ -33,6 +33,7 @@ pub use frame::uses_light_theme;
 pub use modes::ModeLink;
 use settings::is_dark;
 pub use settings::{Actions, Saved, Startup};
+use text::health as health_text;
 use text::{ago, capitalize, clock, headline, lasting, speed, speed_now};
 
 mod ui {
@@ -60,6 +61,8 @@ pub struct Setup {
     pub saved: Saved,
     pub actions: Actions,
     pub extras: Extras,
+    /// How the laptop cools down, compared with its first days.
+    pub health: fn() -> Health,
     /// The way to the tray. Without it (simulation), the window's own monitor changes the mode.
     pub modes: Option<ModeLink>,
 }
@@ -82,6 +85,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         saved,
         actions,
         extras,
+        health,
         modes,
     } = setup;
     if saved.compact {
@@ -115,7 +119,18 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         day,
         timestamp,
     }));
+    let mark_cleaned = actions.mark_cleaned;
     let choices = settings::connect(&window, &saved, startup, actions);
+    let cooling = Rc::new(Cell::new(health()));
+    window.on_cleaned_clicked({
+        let (cooling, choices) = (Rc::clone(&cooling), Rc::clone(&choices));
+        move || {
+            mark_cleaned();
+            cooling.set(health());
+            choices.changed.set(true);
+        }
+    });
+    show_health(&window, cooling.get());
     show(&window, &Snapshot::initial(), &series.borrow());
     window.on_chart_hovered({
         let (series, weak) = (Rc::clone(&series), window.as_weak());
@@ -142,6 +157,10 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let rules = monitor::Rules {
         conflict: || false,
         rescue: || false,
+        restart: || false,
+        cool: || false,
+        // A simulation shows the countdown, and nobody acts at the end of it.
+        hibernate: if simulated { || true } else { || false },
     };
     let reading = thread::spawn(move || {
         monitor::run(
@@ -220,6 +239,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                 pages.borrow_mut().save();
             }
             if choices.changed.take() {
+                show_health(&window, cooling.get());
                 show(&window, &shown, &series.borrow());
                 show_usage(&window, &usage);
             }
@@ -262,6 +282,23 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     result
 }
 
+/// Writes a list into the rows that already exist, and returns a new one only if it does not fit.
+/// Replacing the rows would take the keyboard focus, or a click, away from whoever is there.
+fn update_rows<T: Clone + PartialEq + 'static>(
+    rows: ModelRc<T>,
+    new: Vec<T>,
+) -> Option<ModelRc<T>> {
+    if rows.row_count() != new.len() {
+        return Some(ModelRc::new(VecModel::from(new)));
+    }
+    for (i, value) in new.into_iter().enumerate() {
+        if rows.row_data(i).as_ref() != Some(&value) {
+            rows.set_row_data(i, value);
+        }
+    }
+    None
+}
+
 fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
     window.global::<Lang>().set_id(Language::current() as i32);
     let unit = Unit::current();
@@ -273,7 +310,8 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
     let (headline_text, detail) = headline(r);
     window.set_headline(headline_text.into());
     window.set_detail(capitalize(&detail).into());
-    window.set_stuck(r.state == State::Stuck);
+    // Losing the readings does not mean that the fan recovered: what to do stays on screen.
+    window.set_stuck(r.state.is_alert() || (r.state == State::NoReading && window.get_stuck()));
     window.set_profile(l.profile.map(|p| p.to_string()).unwrap_or_default().into());
     window.set_cpu_c(l.cpu_c.map_or(0, |c| unit.convert(c).into()));
     window.set_gpu_c(l.gpu_c.map_or(0, |c| unit.convert(c).into()));
@@ -294,7 +332,9 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
         None => tr("Never", "Nunca", "Nunca").into(),
         Some(c) => SharedString::from(temperature(c)),
     });
-    window.set_heat_options(ModelRc::new(VecModel::from(limits.to_vec())));
+    if let Some(rows) = update_rows(window.get_heat_options(), limits.to_vec()) {
+        window.set_heat_options(rows);
+    }
     // The same rows, so that the bars grow instead of being replaced.
     let (bars, rows) = (series.recent.bars(), window.get_bars());
     // Some models have faster fans.
@@ -317,6 +357,12 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
         })
         .collect();
     window.set_bar_notes(ModelRc::new(VecModel::from(notes)));
+}
+
+fn show_health(window: &MainWindow, health: Health) {
+    window.set_health_note(health_text(health).into());
+    window.set_health_hot(health.is_hotter());
+    window.set_health_known(health != Health::Learning(0));
 }
 
 fn show_usage(window: &MainWindow, usage: &usage::Usage) {
@@ -365,7 +411,9 @@ fn show_summary(window: &MainWindow, charts: &Charts) {
                 lasting(seconds.into()).into()
             },
         });
-    window.set_ranges(ModelRc::new(VecModel::from(rows.collect::<Vec<_>>())));
+    if let Some(rows) = update_rows(window.get_ranges(), rows.collect()) {
+        window.set_ranges(rows);
+    }
 }
 
 /// Dial: 8 bands of dots. The lit one leads and the others fade behind it.

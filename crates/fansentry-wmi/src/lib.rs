@@ -101,6 +101,11 @@ pub fn history_path() -> Option<PathBuf> {
     Some(profile.join(r"AppData\Local\FanSentry\history.csv"))
 }
 
+/// Next to the history: how hot the CPU gets for the same work, day by day.
+pub fn health_path() -> Option<PathBuf> {
+    Some(history_path()?.with_file_name("health.csv"))
+}
+
 /// Held by the tray that records the history, while it runs.
 pub const TRAY_NAME: PCWSTR = w!("Local\\FanSentryTray");
 
@@ -196,6 +201,11 @@ impl Source for Laptop {
             self.errors = 0;
         }
         self.send(Call::Read(query, argument))
+    }
+
+    /// Keeps `late`: a command from before the sleep may still happen.
+    fn reconnect(&mut self) {
+        (self.paused_until, self.silences) = (Some(Instant::now()), 0);
     }
 
     /// Never the first call of a connection: a command does not reconnect nor wait in line.
@@ -429,6 +439,9 @@ const THEME: PCWSTR = w!("Theme");
 const HEAT: PCWSTR = w!("HighTemperature");
 const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
 const RESCUE: PCWSTR = w!("GModeIfStuck");
+const RESTART: PCWSTR = w!("RestartStoppedFan");
+const COOL: PCWSTR = w!("GModeAboveHeat");
+const HIBERNATE: PCWSTR = w!("HibernateInEmergency");
 const LIGHT: PCWSTR = w!("Light");
 const LIGHT_CONTROL: PCWSTR = w!("LightControl");
 const LIGHT_STATUS: PCWSTR = w!("LightStatus");
@@ -498,13 +511,44 @@ pub fn save_tray_number(on: bool) {
     save_text(TRAY_NUMBER, if on { "on" } else { "off" });
 }
 
-/// Did the person allow turning G-Mode on when a fan gets stuck? Off without a choice.
+/// Turn G-Mode on when a fan stays too slow for a hot CPU? On without a choice: on the G15 5515 a fan
+/// can stop following the temperature, and Balanced comes back by itself.
 pub fn load_rescue() -> bool {
-    read_text(HKEY_CURRENT_USER, SETTINGS, RESCUE).as_deref() == Some("on")
+    read_text(HKEY_CURRENT_USER, SETTINGS, RESCUE).as_deref() != Some("off")
 }
 
 pub fn save_rescue(on: bool) {
     save_text(RESCUE, if on { "on" } else { "off" });
+}
+
+/// Get a stopped CPU fan going again? On without a choice: a stopped fan with a hot CPU is never
+/// normal, and both modes it uses belong to the firmware.
+pub fn load_restart() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, RESTART).as_deref() != Some("off")
+}
+
+pub fn save_restart(on: bool) {
+    save_text(RESTART, if on { "on" } else { "off" });
+}
+
+/// Turn G-Mode on while the CPU is too hot? On without a choice: it only makes noise, and Balanced
+/// comes back by itself.
+pub fn load_cool() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, COOL).as_deref() != Some("off")
+}
+
+pub fn save_cool(on: bool) {
+    save_text(COOL, if on { "on" } else { "off" });
+}
+
+/// Hibernate when a fan stays stopped or the CPU gets close to 100 degrees? On without a choice: it
+/// keeps what is open, and a minute goes by before it, with a button to cancel.
+pub fn load_hibernate() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, HIBERNATE).as_deref() != Some("off")
+}
+
+pub fn save_hibernate(on: bool) {
+    save_text(HIBERNATE, if on { "on" } else { "off" });
 }
 
 /// Colors and effect of the keyboard, as text. Whoever uses it must check it.
@@ -633,6 +677,11 @@ mod tests {
         let mut n = Laptop::with(requests);
         let (late, arrival) = mpsc::channel();
         n.late = Some(arrival);
+        // Waking up makes a new connection, but does not forget the command.
+        n.pause();
+        n.reconnect();
+        assert!(n.paused_until.is_some_and(|until| until <= Instant::now()));
+        n.paused_until = None;
         assert_eq!(n.command(Command::ToggleGameShift), Err(ReadError::NoReply));
         assert!(calls.try_recv().is_err(), "nothing may be sent");
         late.send(Ok(0)).unwrap();
