@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demo.webp" alt="Animation: a fan stops at 0 RPM, FanSentry notices, turns G-Mode on, the fan spins again and the FanSentry window appears." width="800">
+  <img src="docs/screenshots/demo.webp" alt="Animation: Alienware Command Center uses at least 340 MB of memory and 1.1 GB on disk, FanSentry uses 6 MB and 17 MB. Then the FanSentry window appears, with temperatures, fan speeds and charts, in the dark and light themes, and one click turns G-Mode on." width="800">
 </p>
 
 ## What it does
