@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demo.webp" alt="Animação em inglês: uma ventoinha para em 0 RPM, o FanSentry percebe, liga o G-Mode, a ventoinha volta a girar e a janela do FanSentry aparece." width="800">
+  <img src="docs/screenshots/demo.webp" alt="Animação em inglês: o Alienware Command Center usa pelo menos 340 MB de memória e 1,1 GB em disco, o FanSentry usa 6 MB e 17 MB. Depois aparece a janela do FanSentry, com temperaturas, ventoinhas e gráficos, nos temas escuro e claro, e um clique liga o G-Mode." width="800">
 </p>
 
 ## O que faz
