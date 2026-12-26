@@ -33,6 +33,6 @@ The executable is not digitally signed, so Windows may show "Unknown publisher".
 gh attestation verify FanSentry-0.5.2-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
-Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#before-you-install).
+Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#install).
 
 Instruções em português: [README.pt-BR.md](https://github.com/RyanLucasC/FanSentry/blob/main/README.pt-BR.md)
