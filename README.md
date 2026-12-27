@@ -31,7 +31,7 @@
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
 - **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
 - **Games:** changes the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards.
-- **Out of the way:** lives near the clock, with a compact window for games and full screen with the maximize button or F11.
+- **Out of the way:** lives near the clock, with a compact window for games and a maximized window with F11.
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
 - **Three languages:** English, Brazilian Portuguese and Spanish.
 

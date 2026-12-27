@@ -70,6 +70,9 @@ pub struct Setup {
 /// Size of the color wheel, as in `lights.slint`.
 const WHEEL: f32 = 208.0;
 
+/// From here on the home page says that the CPU is hot, with any limit chosen for the color.
+const HOT_C: u8 = 90;
+
 /// A gap this long between two checks means the laptop slept.
 const SLEPT: Duration = Duration::from_secs(10);
 
@@ -131,7 +134,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         }
     });
     show_health(&window, cooling.get());
-    show(&window, &Snapshot::initial(), &series.borrow());
+    show(&window, &Snapshot::initial(), &series.borrow(), false);
     window.on_chart_hovered({
         let (series, weak) = (Rc::clone(&series), window.as_weak());
         move |at| {
@@ -187,6 +190,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let last = Rc::clone(&pages);
     let mut styled = None;
     let mut heat = HeatWarning::default();
+    let (mut warm, mut is_warm) = (HeatWarning::default(), false);
     let began = Instant::now();
     let mut watchdog = Watchdog::default();
     let (mut silent, mut beat) = (false, Instant::now());
@@ -240,12 +244,12 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
             }
             if choices.changed.take() {
                 show_health(&window, cooling.get());
-                show(&window, &shown, &series.borrow());
+                show(&window, &shown, &series.borrow(), is_warm);
                 show_usage(&window, &usage);
             }
             if let Some(r) = watchdog.check(Instant::now()).filter(|_| !silent) {
                 silent = true;
-                show(&window, &r, &series.borrow());
+                show(&window, &r, &series.borrow(), is_warm);
                 shown = r;
             }
             for r in snapshots.try_iter() {
@@ -256,6 +260,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                     r.reading.cpu_c,
                     choices.heat_limit.get(),
                 ));
+                is_warm = warm.observe(began.elapsed(), r.reading.cpu_c, Some(HOT_C));
                 window.set_dark(is_dark(choices.theme.get()));
                 let animated = animations_enabled();
                 if animated != window.get_animated() {
@@ -263,7 +268,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                     window.set_opening(3);
                 }
                 series.borrow_mut().push(&r.reading);
-                show(&window, &r, &series.borrow());
+                show(&window, &r, &series.borrow(), is_warm);
                 shown = r;
             }
             if on_screen {
@@ -299,7 +304,7 @@ fn update_rows<T: Clone + PartialEq + 'static>(
     None
 }
 
-fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
+fn show(window: &MainWindow, r: &Snapshot, series: &Charts, is_warm: bool) {
     window.global::<Lang>().set_id(Language::current() as i32);
     let unit = Unit::current();
     window.set_unit(unit as i32);
@@ -307,11 +312,14 @@ fn show(window: &MainWindow, r: &Snapshot, series: &Charts) {
         [100, 70, 40].map(|c| i32::from(unit.convert(c))).to_vec(),
     )));
     let l = &r.reading;
-    let (headline_text, detail) = headline(r);
+    let (headline_text, detail) = headline(r, is_warm);
     window.set_headline(headline_text.into());
     window.set_detail(capitalize(&detail).into());
     // Losing the readings does not mean that the fan recovered: what to do stays on screen.
     window.set_stuck(r.state.is_alert() || (r.state == State::NoReading && window.get_stuck()));
+    window.set_fan_stopped(
+        r.state == State::GpuFanStopped || (r.state == State::Stuck && l.cpu_rpm == Some(0)),
+    );
     window.set_profile(l.profile.map(|p| p.to_string()).unwrap_or_default().into());
     window.set_cpu_c(l.cpu_c.map_or(0, |c| unit.convert(c).into()));
     window.set_gpu_c(l.gpu_c.map_or(0, |c| unit.convert(c).into()));

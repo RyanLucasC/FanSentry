@@ -136,8 +136,9 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 - [x] Summary of the last 24 hours, and chart of 10 minutes, 1 hour or 24 hours
 - [x] High temperature warning with no notification and no sound: the number turns gold in the tray icon and in the window. Off by default
 - [x] Automatic, light or dark colors, and optional temperature in the tray icon
-- [x] Full screen, with the maximize button of the title bar, the button in the corner or F11, in the simulator
+- [x] Maximized window, with the title bar and the taskbar in sight: maximize button, the button in the corner or F11, in the simulator (it covered the whole screen until 0.5.2)
 - [x] Compact window, always on top. A stuck fan brings the full window back
+- [x] Home bar in two groups, pages and window controls, filled and with no outline, in the simulator
 - [x] The stuck fan is explained only in a closed card in Settings, so it does not look like a common event. A real alert still shows at once, on the home screen
 - [ ] Respect the Windows option to reduce animations (done, not verified)
 

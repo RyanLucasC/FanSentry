@@ -48,13 +48,16 @@ export component Button inherits Rectangle {
     in property <string> icon;
     // How far the drawing leans under the mouse, to where it leads.
     in property <length> lean;
+    // Filled like a card instead of outlined.
+    in property <bool> soft;
+    out property <bool> hovered: touch.has-hover;
     // Off for buttons covered by another page, so Tab does not reach them.
     in property <bool> reachable: true;
     callback activated;
     property <float> press: touch.pressed ? 1 : 0;
     animate press { duration: Motion.fast; easing: ease-out; }
-    width: icon != "" ? 36px : label.preferred-width + 34px;
-    height: icon != "" ? 36px : 34px;
+    width: icon != "" ? self.height : label.preferred-width + 34px;
+    height: icon != "" && !soft ? 36px : 34px;
     accessible-role: button;
     accessible-label: text;
     accessible-enabled: reachable;
@@ -63,9 +66,9 @@ export component Button inherits Rectangle {
         width: parent.width - root.press * 6px;
         height: parent.height - root.press * 4px;
         border-radius: self.height / 2;
-        border-width: focus-area.has-focus ? 2px : 1px;
+        border-width: focus-area.has-focus ? 2px : root.soft ? 0px : 1px;
         border-color: focus-area.has-focus || touch.has-hover ? Theme.text : Theme.control;
-        background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+        background: touch.has-hover ? Theme.raised : root.soft ? Theme.card : Theme.raised.with-alpha(0);
         animate background, border-color { duration: Motion.fast; }
     }
     label := Label { text: root.text; visible: root.icon == ""; }

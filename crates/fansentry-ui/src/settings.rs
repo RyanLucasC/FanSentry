@@ -181,6 +181,24 @@ pub fn connect(
             }
         }
     });
+    window.on_protect_clicked({
+        let weak = window.as_weak();
+        move |on| {
+            if let Some(window) = weak.upgrade() {
+                (actions.save_rescue)(on);
+                window.set_rescue(on);
+                (actions.save_restart)(on);
+                window.set_restart(on);
+                (actions.save_cool)(on);
+                window.set_cool(on);
+                // Where Windows cannot hibernate, the saved choice stays as it is.
+                if window.get_can_hibernate() {
+                    (actions.save_hibernate)(on);
+                    window.set_hibernate(on);
+                }
+            }
+        }
+    });
     window.on_history_clicked(actions.open_history);
     window.on_releases_clicked(actions.open_releases);
     window.on_startup_clicked({
