@@ -266,6 +266,15 @@ pub fn clock(now: &str, age: Duration) -> Option<String> {
     Some(format!("{:02}:{:02}", then / 60, then % 60))
 }
 
+/// The language belongs to the whole process, and tests run side by side: the one that changes it and
+/// the ones that compare translated texts take turns.
+#[cfg(test)]
+pub fn language_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +282,7 @@ mod tests {
 
     #[test]
     fn numbers_and_sentences_in_every_language() {
+        let _turn = language_turn();
         assert_eq!(speed(Some(3_050)), "3,050 RPM");
         assert_eq!(speed(Some(0)), "0 RPM");
         assert_eq!(speed(None), "no reading");

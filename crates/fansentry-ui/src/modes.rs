@@ -315,6 +315,7 @@ mod tests {
 
     #[test]
     fn failures_and_other_profiles_are_said() {
+        let _turn = crate::text::language_turn();
         let start = Instant::now();
         let later = start + ANSWER;
         let mut s = State {
