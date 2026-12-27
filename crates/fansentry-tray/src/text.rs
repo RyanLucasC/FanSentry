@@ -53,7 +53,16 @@ pub fn menu_lines(r: &Snapshot) -> Vec<String> {
         "Perfil: {}",
         value(l.profile, "")
     ));
-    if r.state == State::Stuck {
+    if r.state == State::Stuck && l.cpu_rpm == Some(0) {
+        menu_lines.push(
+            tr(
+                "The CPU fan stopped",
+                "Ventoinha da CPU parada",
+                "El ventilador de la CPU se detuvo",
+            )
+            .into(),
+        );
+    } else if r.state == State::Stuck {
         menu_lines.push(
             tr(
                 "The CPU fan may be stuck",
@@ -218,14 +227,23 @@ pub fn tooltip(r: &Snapshot) -> String {
             127,
         );
     }
-    let alert = if r.state.is_alert() {
-        tr(
+    let alert = match r.state {
+        State::GpuFanStopped => tr(
+            "Graphics card fan stopped?\n",
+            "Ventoinha da placa de vídeo parada?\n",
+            "¿Ventilador de la gráfica parado?\n",
+        ),
+        State::Stuck if l.cpu_rpm == Some(0) => tr(
+            "Fan stopped?\n",
+            "Ventoinha parada?\n",
+            "¿Ventilador parado?\n",
+        ),
+        State::Stuck => tr(
             "Fan stuck?\n",
             "Ventoinha travada?\n",
             "¿Ventilador atascado?\n",
-        )
-    } else {
-        ""
+        ),
+        _ => "",
     };
     truncate(
         &format!(
@@ -362,6 +380,10 @@ mod tests {
             let (other, text) = alert(&stopped).unwrap();
             assert!(other != title && text.contains("0 RPM"));
             assert!(text.encode_utf16().count() <= 255);
+            assert!(tooltip(&stopped).starts_with(other));
+            let gpu = snapshot(State::GpuFanStopped);
+            assert!(tooltip(&gpu).starts_with(alert(&gpu).unwrap().0));
+            assert!(tooltip(&gpu).encode_utf16().count() <= 127);
             for (title, text) in [
                 alert(&snapshot(State::GpuFanStopped)).unwrap(),
                 emergency(60),

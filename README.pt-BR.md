@@ -31,7 +31,7 @@
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
 - **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
-- **Discreto:** fica perto do relógio, com janela compacta para jogos e tela cheia pelo botão de maximizar ou F11.
+- **Discreto:** fica perto do relógio, com janela compacta para jogos e janela maximizada com F11.
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 

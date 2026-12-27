@@ -4,7 +4,8 @@ use fansentry_core::monitor::Snapshot;
 use fansentry_core::{temperature, tr, trf, Health, ReadError, State, Unit, FIRST_DAYS};
 use std::time::Duration;
 
-pub fn headline(r: &Snapshot) -> (&'static str, String) {
+/// `hot`: the CPU has been too hot for a while.
+pub fn headline(r: &Snapshot, hot: bool) -> (&'static str, String) {
     let l = &r.reading;
     match (r.state, l.cpu_c, l.cpu_rpm) {
         (State::Stuck, Some(c), Some(0)) => (
@@ -102,6 +103,21 @@ pub fn headline(r: &Snapshot) -> (&'static str, String) {
                     "It can stop while the CPU is cool.",
                     "Ela pode parar com o processador frio.",
                     "Puede detenerse con el procesador frío.",
+                )
+                .into(),
+            ),
+        ),
+        (State::Normal, Some(_), Some(_)) if hot => (
+            tr(
+                "The CPU is hot",
+                "Processador quente",
+                "Procesador caliente",
+            ),
+            r.problem.clone().unwrap_or(
+                tr(
+                    "The fans are responding.",
+                    "As ventoinhas estão respondendo.",
+                    "Los ventiladores responden.",
                 )
                 .into(),
             ),
@@ -279,27 +295,31 @@ mod tests {
             modes: Default::default(),
             settling: false,
         };
-        assert!(headline(&r).1.contains("91 °C") && headline(&r).1.contains("2,800"));
+        assert!(headline(&r, false).1.contains("91 °C") && headline(&r, false).1.contains("2,800"));
         r.reading.cpu_rpm = Some(0);
-        assert_eq!(headline(&r).0, "Fan stopped?");
+        assert_eq!(headline(&r, false).0, "Fan stopped?");
         r.state = State::GpuFanStopped;
-        assert_eq!(headline(&r).0, "Graphics card fan stopped?");
+        assert_eq!(headline(&r, false).0, "Graphics card fan stopped?");
         assert!(health(Health::Changed(9)).starts_with("9 °C hotter"));
         assert!(health(Health::Changed(-3)).starts_with("No hotter"));
         assert!(health(Health::Learning(3)).contains("day 3 of 14"));
         (r.state, r.reading.cpu_rpm) = (State::Normal, Some(2_800));
-        assert_eq!(headline(&r).0, "Fans are responding");
+        assert_eq!(headline(&r, false).0, "Fans are responding");
+        assert_eq!(headline(&r, true).0, "The CPU is hot");
+        r.state = State::Suspected;
+        assert_eq!(headline(&r, true).0, "Checking the fan");
+        r.state = State::Normal;
         (r.settling, r.reading.cpu_rpm) = (true, None);
-        assert_eq!(headline(&r).0, "Adjusting the fans");
+        assert_eq!(headline(&r, false).0, "Adjusting the fans");
         assert_eq!(speed_now(None, true), "adjusting");
         assert_eq!(speed_now(None, false), "no reading");
         r.settling = false;
         r.reading = Reading::default();
-        assert_eq!(headline(&r).0, "No reading");
+        assert_eq!(headline(&r, false).0, "No reading");
         Language::Portuguese.set();
-        assert_eq!(headline(&r).0, "Sem leitura");
+        assert_eq!(headline(&r, false).0, "Sem leitura");
         assert_eq!(speed(Some(3_050)), "3.050 RPM");
         Language::Spanish.set();
-        assert_eq!(headline(&r).0, "Sin lectura");
+        assert_eq!(headline(&r, false).0, "Sin lectura");
     }
 }
