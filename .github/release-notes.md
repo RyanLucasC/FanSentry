@@ -1,19 +1,28 @@
-Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 5515 it can also switch between Balanced and G-Mode, when you choose to. On other models it only reads. In English, Brazilian Portuguese and Spanish.
+Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 5515 it can also switch between Balanced, Custom and G-Mode, when you choose to or when a fan or the heat needs it. On other models it only reads. In English, Brazilian Portuguese and Spanish.
 
-**New in 0.5.3:**
+**New in 0.6.0**, all on the G15 5515 only:
 
-- **A cleaner home bar.** Summary, Games, Lights and Settings on the left, the compact window and maximize on the right. The two icons say their name under the mouse.
-- **Maximize keeps the taskbar.** The maximize button and F11 now keep the title bar and the taskbar in sight, instead of covering the whole screen.
-- **"The CPU is hot" on the home screen**, when it stays at 90 °C or more, even with the fans responding.
-- **One switch for the automatic protection** in Settings, with the details of each one inside.
-- **Clearer alerts:** the icon near the clock now says which fan stopped, instead of only that something is stuck.
+- **Custom, a third mode**, next to Balanced and G-Mode, in the window and in the tray menu. It is the laptop's Balanced plus a boost, so the fans never stop: about 3,800 RPM, and about 4,200 while the laptop is warm. It is not the Custom profile of Alienware Command Center.
+- **Why:** on the maintainer's laptop, Balanced stops both fans while the graphics card is cool.
+- **A fan that stops in Balanced now turns Custom on**, which stays until you choose another mode. Before, FanSentry sent Balanced again, which never helped. If the fan stays at 0 RPM, G-Mode comes on.
+- **After cooling a hot CPU with G-Mode**, FanSentry goes back to the mode you had, Balanced or Custom.
 
-The rules that control the fans did not change.
+**What was tested:** the boost was measured on the real laptop with the graphics card between 44 and 54 °C, and no fan stopped.
+
+**What was not tested:**
+
+- Custom in a game or under heavy load, and whether the laptop adds its own speed to the boost when it is warm. FanSentry raises the boost itself for that reason.
+- Whether the boost starts a fan that had already stopped. If it does not, G-Mode comes on about 10 seconds later.
+- Whether the boost survives sleep or a restart. While FanSentry is running, it sets the boost again.
+
+**Good to know:** closing FanSentry in Custom does not remove the boost, and nothing raises it while FanSentry is closed. Choose Balanced first to get the original behavior.
+
+**Added in 0.5.3:** a cleaner home bar, a maximized window that keeps the taskbar in sight, "The CPU is hot" on the home screen at 90 °C or more, one switch for the automatic protection in Settings, and alerts that say which fan stopped.
 
 **Added in 0.5.2**, all on the G15 5515 only:
 
-- **A stopped fan gets help.** If either fan stays at 0 RPM for 6 seconds in Balanced, FanSentry sends Balanced again and, if that is not enough, turns G-Mode on, which stays until you choose Balanced. On the maintainer's laptop G-Mode got both fans going, twice. The current rules were only tested in simulation.
-- **A hot CPU or a slow fan turns G-Mode on.** Above 90 °C for 10 seconds, or with the alert for a slow CPU fan. Balanced comes back after 30 seconds at 70 °C or less.
+- **Help for a stopped fan**, changed in 0.6.0 as described above. On the maintainer's laptop G-Mode got both fans going all 3 times.
+- **A hot CPU or a slow fan turns G-Mode on.** Above 90 °C for 10 seconds, or with the alert for a slow CPU fan. The previous mode comes back after 30 seconds at 70 °C or less.
 - **Emergency hibernation.** If a fan stays stopped with the laptop hot, or the CPU stays at 98 °C or more, FanSentry counts 60 seconds and hibernates the laptop. You can cancel. **The real hibernation was not tested yet.**
 - **An alert for the graphics card fan** when it stops.
 - **A cooling report** in Summary. After about 14 days of use, it compares the temperature with the first days and says if the laptop may need cleaning.
@@ -40,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 The executable is not digitally signed, so Windows may show "Unknown publisher". To check that the file came from this repository:
 
 ```powershell
-gh attestation verify FanSentry-0.5.3-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.6.0-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#install).

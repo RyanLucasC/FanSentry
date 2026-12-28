@@ -170,9 +170,9 @@ pub fn mode_notice(
         return Some((
             tr("G-Mode turned on", "G-Mode ligado", "G-Mode activado"),
             tr(
-                "A fan had stopped. G-Mode stays on until you choose Balanced. If the speed does not go up, save your work and shut down.",
-                "Uma ventoinha tinha parado. O G-Mode fica ligado até você escolher o Equilibrado. Se a rotação não subir, salve seu trabalho e desligue.",
-                "Un ventilador se había detenido. G-Mode sigue activo hasta que elijas Equilibrado. Si no acelera, guarda tu trabajo y apaga el equipo.",
+                "A fan had stopped. G-Mode stays on until you choose another mode. If the speed does not go up, save your work and shut down.",
+                "Uma ventoinha tinha parado. O G-Mode fica ligado até você escolher outro modo. Se a rotação não subir, salve seu trabalho e desligue.",
+                "Un ventilador se había detenido. G-Mode sigue activo hasta que elijas otro modo. Si no acelera, guarda tu trabajo y apaga el equipo.",
             )
             .into(),
         ));
@@ -181,9 +181,9 @@ pub fn mode_notice(
         return Some((
             tr("G-Mode turned on", "G-Mode ligado", "G-Mode activado"),
             tr(
-                "The CPU got too hot. Balanced comes back when it cools down.",
-                "O processador esquentou demais. O Equilibrado volta quando ele esfriar.",
-                "El procesador se calentó demasiado. Equilibrado vuelve cuando se enfríe.",
+                "The CPU got too hot. The mode from before comes back when it cools down.",
+                "O processador esquentou demais. O modo de antes volta quando ele esfriar.",
+                "El procesador se calentó demasiado. El modo anterior vuelve cuando se enfríe.",
             )
             .into(),
         ));
@@ -192,9 +192,9 @@ pub fn mode_notice(
         return Some((
             tr("A fan stopped", "Uma ventoinha parou", "Un ventilador se detuvo"),
             tr(
-                "FanSentry sent Balanced again to get it going. If it stays at 0 RPM, G-Mode comes on in a few seconds.",
-                "O FanSentry reenviou o Equilibrado para ela voltar. Se continuar em 0 RPM, o G-Mode liga em alguns segundos.",
-                "FanSentry reenvió Equilibrado para que vuelva a girar. Si sigue a 0 RPM, G-Mode se activa en unos segundos.",
+                "FanSentry turned Custom on to get it going, and it stays on until you choose another mode. If the fan stays at 0 RPM, G-Mode comes on in a few seconds.",
+                "O FanSentry ligou o Personalizado para ela voltar, e ele fica até você escolher outro modo. Se ela continuar em 0 RPM, o G-Mode liga em alguns segundos.",
+                "FanSentry activó Personalizado para que vuelva a girar, y sigue activo hasta que elijas otro modo. Si el ventilador sigue a 0 RPM, G-Mode se activa en unos segundos.",
             )
             .into(),
         ));
@@ -384,7 +384,21 @@ mod tests {
             let gpu = snapshot(State::GpuFanStopped);
             assert!(tooltip(&gpu).starts_with(alert(&gpu).unwrap().0));
             assert!(tooltip(&gpu).encode_utf16().count() <= 127);
+            let idle = ModeStatus::default();
+            let notice = |now| mode_notice(&idle, &now, false).unwrap();
             for (title, text) in [
+                notice(ModeStatus {
+                    rescued: true,
+                    ..idle
+                }),
+                notice(ModeStatus {
+                    cooling: true,
+                    ..idle
+                }),
+                notice(ModeStatus {
+                    restarted: true,
+                    ..idle
+                }),
                 alert(&snapshot(State::GpuFanStopped)).unwrap(),
                 emergency(60),
                 not_hibernated(true),

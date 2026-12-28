@@ -1,6 +1,8 @@
 //! Background reading for the tray and the window. It only delivers snapshots.
 
-use crate::mode::{refresh, switch, Mode, ModeStatus, SwitchError, G_MODE_RPM};
+use crate::mode::{
+    set_boost, switch, Mode, ModeStatus, SwitchError, G_MODE_RPM, QUIET_BOOST, WARM_BOOST,
+};
 use crate::{
     tr, trf, Detector, Emergency, History, Inventory, Profile, ReadError, Reading, Source, State,
 };
@@ -26,9 +28,9 @@ const FOLLOW: Duration = Duration::from_secs(20);
 const SETTLING: Duration = Duration::from_secs(10);
 /// After G-Mode was tried on a stopped fan and failed, the pause before the next try.
 const RETRY: Duration = Duration::from_secs(30);
-/// Balanced once, then G-Mode three times. After that, one try for each `RELAPSE`.
+/// Custom once, then G-Mode three times. After that, one try for each `RELAPSE`.
 const QUICK_RESTARTS: u32 = 4;
-/// A fan that stops again within this time goes straight to G-Mode: Balanced did not hold.
+/// A fan that stops again within this time goes straight to G-Mode: Custom did not hold.
 const RELAPSE: Duration = Duration::from_secs(600);
 /// At 0 RPM for this long a fan has stopped, a known fault of the G15 5515: only G-Mode got it going.
 /// It counts at any temperature: a cool CPU went from 56 to 78 degrees in 4 s with the fans stopped.
@@ -42,6 +44,17 @@ const COOL_C: u8 = 70;
 const COOL_FOR: Duration = Duration::from_secs(30);
 /// After the person left G-Mode, only cooling down to this lets the heat turn it on again.
 const REARM_C: u8 = 80;
+/// In Custom, FanSentry itself speeds the fans up: whether the firmware does it on top of a boost was
+/// not measured. Any of these for `WARM_FOR` asks for `WARM_BOOST`.
+const WARM_CPU_C: u8 = 80;
+const WARM_GPU_C: u8 = 68;
+const WARM_FOR: Duration = Duration::from_secs(10);
+/// Both down to these for `CALM_FOR` bring `QUIET_BOOST` back.
+const CALM_CPU_C: u8 = 70;
+const CALM_GPU_C: u8 = 65;
+const CALM_FOR: Duration = Duration::from_secs(30);
+/// Pause after changing the boost, or setting Custom again, failed.
+const BOOST_RETRY: Duration = Duration::from_secs(60);
 /// Pause after a switch for the heat failed.
 const HEAT_RETRY: Duration = Duration::from_secs(60);
 /// On a tested laptop whose modes could not be read, how often they are looked for again.
@@ -162,11 +175,13 @@ pub struct Rules {
     pub conflict: fn() -> bool,
     /// Did the person allow turning G-Mode on by itself when a fan gets stuck?
     pub rescue: fn() -> bool,
-    /// Get a stopped fan going again? Sends Balanced once more and, if the fan stays at 0 RPM,
-    /// turns G-Mode on.
+    /// Get a stopped fan going again? Turns Custom on and, if the fan stays at 0 RPM, G-Mode.
     pub restart: fn() -> bool,
-    /// Turn G-Mode on while the CPU is too hot, and Balanced again once it cools down?
+    /// Turn G-Mode on while the CPU is too hot, and the mode of before once it cools down?
     pub cool: fn() -> bool,
+    /// Keep the boost of Custom right, by itself? Only for the one program that sends commands: the
+    /// window of a real laptop also reads it, and must never send anything.
+    pub keep: fn() -> bool,
     /// Hibernate if nothing else works? The monitor only counts: whoever gets the snapshot acts.
     pub hibernate: fn() -> bool,
 }
@@ -179,6 +194,8 @@ enum Reason {
     Fan,
     /// The CPU got too hot, or cooled down after that.
     Heat,
+    /// The boost of Custom went away by itself, as sleeping may do.
+    Lost,
 }
 
 /// The switches of this run and what is still to be checked about them.
@@ -201,6 +218,13 @@ struct Switcher {
     heat_tried: bool,
     /// No switch for the heat before this.
     heat_from: Duration,
+    /// Custom is the mode to go back to, until someone chooses another one.
+    custom: bool,
+    /// In Custom: since when the laptop is warm, or is not any more.
+    warm_since: Option<Duration>,
+    calm_since: Option<Duration>,
+    /// No change of the boost before this.
+    boost_from: Duration,
 }
 
 impl Switcher {
@@ -233,7 +257,15 @@ impl Switcher {
         }
         if in_g_mode {
             self.status.restarted = false;
+            // Chosen by someone, here or with the G key, or needed by a stopped fan.
+            self.custom &= self.status.cooling;
+        } else if reading.profile.is_some_and(|p| p != Profile::Balanced) {
+            // Another program chose a mode after that.
+            self.custom = false;
         }
+        // It was already on when FanSentry opened. Another boost belongs to another program.
+        self.custom |= Mode::shown_by(reading) == Some(Mode::Custom)
+            && matches!(reading.boost, Some(QUIET_BOOST | WARM_BOOST));
         for (since, rpm) in self.zero_since.iter_mut().zip(reading.fans()) {
             match rpm {
                 Some(0) => {
@@ -281,8 +313,9 @@ impl Switcher {
                     let due = now.saturating_sub(self.restarted_at) >= pause;
                     if due && !(rules.conflict)() {
                         (self.restarts, self.restarted_at) = (self.restarts + 1, now);
-                        let mode = if self.restarts == 1 {
-                            Mode::Balanced
+                        let boosted = self.custom || reading.boost.is_some_and(|boost| boost > 0);
+                        let mode = if self.restarts == 1 && !boosted {
+                            Mode::Custom
                         } else {
                             Mode::GMode
                         };
@@ -296,6 +329,16 @@ impl Switcher {
                 None => return None,
                 Some(_) => {}
             }
+        }
+        let lost = self.custom
+            && self.status.available
+            && Mode::shown_by(reading) == Some(Mode::Balanced)
+            && reading.boost == Some(0)
+            && now >= self.boost_from
+            && (rules.keep)()
+            && !(rules.conflict)();
+        if lost {
+            return Some((Mode::Custom, Reason::Lost));
         }
         let rescue = state == State::Stuck
             && self.status.available
@@ -315,12 +358,44 @@ impl Switcher {
         if reading.fan_stopped() {
             return Some((Mode::GMode, Reason::Fan));
         }
-        // A slow fan: Balanced comes back once the CPU cools down.
+        // A slow fan: the mode of before comes back once the CPU cools down.
         self.heat_tried = true;
         Some((Mode::GMode, Reason::Heat))
     }
 
-    /// Cools a hot CPU with G-Mode, and goes back to Balanced after that.
+    /// The boost Custom needs now, when the laptop has another one.
+    fn trim(&mut self, now: Duration, reading: &Reading, rules: Rules) -> Option<u8> {
+        // A failed reading says nothing about the boost.
+        reading.profile.and(reading.boost)?;
+        let ours = matches!(reading.boost, Some(QUIET_BOOST | WARM_BOOST));
+        if Mode::shown_by(reading) != Some(Mode::Custom) || !ours || !self.custom {
+            (self.warm_since, self.calm_since) = (None, None);
+            return None;
+        }
+        let warm = reading.cpu_c.is_some_and(|c| c >= WARM_CPU_C)
+            || reading.gpu_c.is_some_and(|c| c >= WARM_GPU_C);
+        // Without a temperature, nothing says that the fans may slow down.
+        let calm = reading.cpu_c.is_some_and(|c| c <= CALM_CPU_C)
+            && reading.gpu_c.is_some_and(|c| c <= CALM_GPU_C);
+        for (since, holds) in [(&mut self.warm_since, warm), (&mut self.calm_since, calm)] {
+            *since = if holds { since.or(Some(now)) } else { None };
+        }
+        let lasts = |since: Option<Duration>, time| {
+            since.is_some_and(|since| now.saturating_sub(since) >= time)
+        };
+        // In between, the boost stays as it is, even one from before FanSentry was opened again.
+        let level = if lasts(self.warm_since, WARM_FOR) {
+            WARM_BOOST
+        } else if lasts(self.calm_since, CALM_FOR) {
+            QUIET_BOOST
+        } else {
+            return None;
+        };
+        let due = self.status.available && now >= self.boost_from && (rules.keep)();
+        (due && reading.boost != Some(level) && !(rules.conflict)()).then_some(level)
+    }
+
+    /// Cools a hot CPU with G-Mode, and goes back to the mode of before after that.
     fn heat(&mut self, now: Duration, reading: &Reading, rules: Rules) -> Option<(Mode, Reason)> {
         let since = |began: &mut Option<Duration>, holds: bool| {
             if !holds {
@@ -351,8 +426,13 @@ impl Switcher {
             // Only the G-Mode that came on for the heat. The one of the person stays, and so does the
             // one that got a stopped fan going: Balanced stopped it again 24 s after coming back.
             Some(Profile::GMode) => {
+                let before = if self.custom {
+                    Mode::Custom
+                } else {
+                    Mode::Balanced
+                };
                 (self.status.cooling && cool >= COOL_FOR && !(rules.conflict)())
-                    .then_some((Mode::Balanced, Reason::Heat))
+                    .then_some((before, Reason::Heat))
             }
             Some(Profile::Balanced)
                 if hot >= HOT_FOR && !self.heat_tried && (rules.cool)() && !(rules.conflict)() =>
@@ -381,10 +461,6 @@ impl Switcher {
         let result = match opened {
             Some((source, inventory)) => match inventory.balanced {
                 Some(_) if (rules.conflict)() => Err(SwitchError::Conflict),
-                // Already in Balanced, where a plain switch would send nothing.
-                Some(b) if (mode, why) == (Mode::Balanced, Reason::Fan) => {
-                    refresh(source.as_mut(), b, pause)
-                }
                 Some(b) => switch(source.as_mut(), b, mode, pause),
                 None => Err(SwitchError::NotAvailable),
             },
@@ -393,16 +469,35 @@ impl Switcher {
         let now = began.elapsed();
         let acted = |reason, to| result.is_ok() && (why, mode) == (reason, to);
         self.status.rescued = acted(Reason::Fan, Mode::GMode);
-        self.status.restarted = acted(Reason::Fan, Mode::Balanced);
+        self.status.restarted = acted(Reason::Fan, Mode::Custom);
         // If going back failed, the G-Mode that is still on is the one for the heat.
-        let going_back = why == Reason::Heat && mode == Mode::Balanced;
+        let going_back = why == Reason::Heat && mode != Mode::GMode;
         self.status.cooling = acted(Reason::Heat, Mode::GMode) || (going_back && result.is_err());
         if why == Reason::Heat && result.is_err() {
             (self.heat_tried, self.heat_from) = (false, now + HEAT_RETRY);
         }
+        if why == Reason::Person {
+            // A new choice: a fan that stops again gets all the help from the start.
+            (self.restarts, self.zero_since) = (0, [None; 2]);
+        }
+        let commanded = !matches!(
+            result,
+            Err(SwitchError::Conflict | SwitchError::NotAvailable)
+        );
+        // Half of a choice of the person, stopped by a failure or by the sleep, is finished later.
+        if mode == Mode::Custom && (result.is_ok() || (why == Reason::Person && commanded)) {
+            self.custom = true;
+        } else if why == Reason::Person && mode == Mode::Balanced {
+            self.custom = false;
+        }
+        if why == Reason::Lost || (mode == Mode::Custom && result.is_err()) {
+            self.boost_from = now + BOOST_RETRY;
+        }
         match result {
             Ok(()) if mode == Mode::GMode => self.following = Some(now),
             Ok(()) => {}
+            // Tried again every minute: an alert each time would only bother.
+            Err(_) if why == Reason::Lost => {}
             Err(e) => self.fail(now, e),
         }
     }
@@ -412,8 +507,23 @@ impl Switcher {
         (self.following, self.rescue_tried, self.restarts) = (None, false, 0);
         self.status.restarted = false;
         (self.hot_since, self.cool_since, self.zero_since) = (None, None, [None; 2]);
+        (self.warm_since, self.calm_since) = (None, None);
         // A failure from right before the sleep has not been seen yet.
         self.problem_since = now;
+    }
+}
+
+/// Waits, keeps the controls that arrive and answers whether commands may still be sent.
+fn go_ahead<'a>(
+    pending: &'a mut VecDeque<Control>,
+    controls: &'a Receiver<Control>,
+) -> impl FnMut(Duration) -> bool + 'a {
+    |time| {
+        std::thread::sleep(time);
+        pending.extend(controls.try_iter());
+        !pending
+            .iter()
+            .any(|c| matches!(c, Control::Suspend | Control::Resume))
     }
 }
 
@@ -445,6 +555,7 @@ pub fn run(
     // Each attempt may leave a thread stuck inside Windows: the pause doubles, up to half an hour.
     let (mut attempts, mut next_try, mut reason) = (0u32, Duration::ZERO, ReadError::NoReply);
     let mut next_look = REDISCOVER;
+    let mut last_boost = None;
     loop {
         if opened.is_none() && began.elapsed() >= next_try {
             let new = connect().and_then(|mut f| {
@@ -485,22 +596,17 @@ pub fn run(
             }
         }
         if let Some(change) = wanted.take() {
-            let mut pause = |time| {
-                std::thread::sleep(time);
-                pending.extend(controls.try_iter());
-                !pending
-                    .iter()
-                    .any(|c| matches!(c, Control::Suspend | Control::Resume))
-            };
+            let mut pause = go_ahead(&mut pending, &controls);
             switcher.switch(opened.as_mut(), change, began, rules, &mut pause);
             let problem = switcher.status.problem;
-            if switcher.status.restarted
+            last_boost = None;
+            if (change.0 == Mode::Custom && problem.is_none())
                 || problem.is_some_and(|e| {
                     !matches!(e, SwitchError::Conflict | SwitchError::NotAvailable)
                 })
             {
-                // Balanced was sent again, or the mode changed and went back: the readings do not
-                // show either.
+                // A boost needs time to get a stopped fan going, or the mode changed and went back:
+                // the profile in the readings does not show either.
                 settling.changed = Some(began.elapsed());
             }
         }
@@ -514,6 +620,9 @@ pub fn run(
                 NOT_CONNECTED,
             ),
         };
+        // One failed reading of the boost is not a change of mode.
+        let kept = std::mem::replace(&mut last_boost, reading.boost);
+        reading.boost = reading.boost.or(kept);
         let failed = !reading.failures.is_empty();
         let (cpu_settles, gpu_settles) = settling.clean(began.elapsed(), &mut reading);
         if !cpu_settles {
@@ -535,6 +644,7 @@ pub fn run(
         let left = emergency.observe(began.elapsed(), &reading, allowed);
         switcher.status.hibernating = left;
         let change = switcher.observe(began.elapsed(), &reading, state, rules);
+        let level = switcher.trim(began.elapsed(), &reading, rules);
         let seen = state;
         let snapshot = |modes| Snapshot {
             reading: reading.clone(),
@@ -551,6 +661,13 @@ pub fn run(
         switcher.status.hibernating = left.filter(|s| *s > 0);
         if change.is_some() {
             (wanted, wait) = (change, Duration::ZERO);
+        } else if let (Some(level), Some((source, _))) = (level, &mut opened) {
+            let mut pause = go_ahead(&mut pending, &controls);
+            last_boost = None;
+            if set_boost(source.as_mut(), level, &mut pause).is_err() {
+                // Not shown: the fans go on as they were, and a hot CPU still gets G-Mode.
+                switcher.boost_from = began.elapsed() + BOOST_RETRY;
+            }
         }
         // While the laptop sleeps or has just woken up, no command is sent to it.
         let mut quiet = false;
@@ -628,6 +745,7 @@ mod tests {
         rescue: || false,
         restart: || true,
         cool: || false,
+        keep: || true,
         hibernate: || false,
     };
     const COOL: Rules = Rules {
@@ -694,7 +812,7 @@ mod tests {
     #[test]
     fn tries_are_spaced_and_never_stop() {
         let expected = [
-            (0, Mode::Balanced),
+            (0, Mode::Custom),
             (10, Mode::GMode),
             (40, Mode::GMode),
             (70, Mode::GMode),
@@ -704,11 +822,11 @@ mod tests {
     }
 
     #[test]
-    fn stopping_again_soon_skips_balanced() {
+    fn stopping_again_soon_skips_custom() {
         let spins = reading(2_500, Some(Profile::Balanced));
-        for (again, mode) in [(300, Mode::GMode), (700, Mode::Balanced)] {
+        for (again, mode) in [(300, Mode::GMode), (700, Mode::Custom)] {
             let mut s = switcher();
-            assert_eq!(sent(&mut s, 0..5, RULES), [(0, Mode::Balanced)]);
+            assert_eq!(sent(&mut s, 0..5, RULES), [(0, Mode::Custom)]);
             for n in 5..again {
                 let now = Duration::from_secs(n);
                 assert_eq!(s.observe(now, &spins, State::Normal, RULES), None);
@@ -764,7 +882,7 @@ mod tests {
             RULES,
         );
         let tries = [
-            (76, Mode::Balanced, Reason::Fan),
+            (76, Mode::Custom, Reason::Fan),
             (86, Mode::GMode, Reason::Fan),
         ];
         assert_eq!(asked(&mut s, 70..87, &stopped(50), RULES), tries);
@@ -787,7 +905,7 @@ mod tests {
         };
         let mut s = switcher();
         let first = asked(&mut s, 60..67, &l(Some(0)), RULES);
-        assert_eq!(first, [(66, Mode::Balanced, Reason::Fan)]);
+        assert_eq!(first, [(66, Mode::Custom, Reason::Fan)]);
         // No speed right after the change: not a fan that turns.
         assert_eq!(asked(&mut s, 67..75, &l(None), RULES), []);
         let second = asked(&mut s, 75..80, &l(Some(0)), RULES);
@@ -836,7 +954,7 @@ mod tests {
             ..reading(0, Some(Profile::Balanced))
         };
         let help = switcher().observe(now, &half, State::Stuck, both);
-        assert_eq!(help, Some((Mode::Balanced, Reason::Fan)));
+        assert_eq!(help, Some((Mode::Custom, Reason::Fan)));
         let unknown = reading(0, None);
         assert_eq!(switcher().observe(now, &unknown, State::Stuck, both), None);
     }
@@ -848,10 +966,162 @@ mod tests {
         s.status.restarted = true;
         s.wake(Duration::from_secs(5));
         assert!(!s.status.restarted);
-        assert_eq!(sent(&mut s, 5..6, RULES), [(5, Mode::Balanced)]);
+        assert_eq!(sent(&mut s, 5..6, RULES), [(5, Mode::Custom)]);
         s.status.restarted = true;
         let g_mode = reading(5_000, Some(Profile::GMode));
         s.observe(Duration::from_secs(9), &g_mode, State::Normal, RULES);
         assert!(!s.status.restarted);
+    }
+
+    fn boosted(cpu_c: u8, gpu_c: Option<u8>, boost: u8) -> Reading {
+        Reading {
+            gpu_c,
+            boost: Some(boost),
+            ..at(cpu_c, 3_500, Profile::Balanced)
+        }
+    }
+
+    /// The levels asked for in each second, as if each one worked.
+    fn levels(
+        s: &mut Switcher,
+        seconds: std::ops::Range<u64>,
+        (cpu_c, gpu_c): (u8, Option<u8>),
+        boost: &mut u8,
+        rules: Rules,
+    ) -> Vec<(u64, u8)> {
+        seconds
+            .filter_map(|n| {
+                let (now, l) = (Duration::from_secs(n), boosted(cpu_c, gpu_c, *boost));
+                assert_eq!(s.observe(now, &l, State::Normal, rules), None);
+                *boost = s.trim(now, &l, rules)?;
+                Some((n, *boost))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn custom_speeds_up_with_the_heat_and_slows_down_after_it() {
+        let (mut s, mut boost) = (switcher(), QUIET_BOOST);
+        let mut run = |seconds, heat| levels(&mut s, seconds, heat, &mut boost, RULES);
+        assert_eq!(run(0..60, (79, Some(60))), []);
+        // A short peak is nothing.
+        assert_eq!(run(60..69, (95, Some(60))), []);
+        assert_eq!(run(69..80, (75, Some(60))), []);
+        assert_eq!(run(80..200, (80, Some(60))), [(90, WARM_BOOST)]);
+        // Cool enough, but not for long, or only one of the two.
+        assert_eq!(run(200..229, (70, Some(65))), []);
+        assert_eq!(run(229..300, (60, Some(66))), []);
+        assert_eq!(run(300..350, (60, None)), []);
+        assert_eq!(run(350..400, (70, Some(65))), [(380, QUIET_BOOST)]);
+        // The graphics card counts too.
+        assert_eq!(run(400..420, (60, Some(68))), [(410, WARM_BOOST)]);
+    }
+
+    /// The window of a real laptop reads the same numbers, with no permission at all.
+    #[test]
+    fn only_the_program_in_charge_touches_the_boost() {
+        let reads = Rules {
+            keep: || false,
+            ..RULES
+        };
+        let busy = Rules {
+            conflict: || true,
+            ..RULES
+        };
+        for rules in [reads, busy] {
+            let (mut s, mut boost) = (switcher(), QUIET_BOOST);
+            assert_eq!(levels(&mut s, 0..60, (88, Some(80)), &mut boost, rules), []);
+            let lost = asked(&mut s, 60..200, &boosted(60, Some(50), 0), rules);
+            assert_eq!(lost, []);
+        }
+    }
+
+    #[test]
+    fn a_lost_boost_comes_back_but_the_one_of_another_program_is_left_alone() {
+        let lost = boosted(60, Some(50), 0);
+        let mut s = switcher();
+        // Balanced that nobody took out of Balanced.
+        assert_eq!(asked(&mut s, 0..60, &lost, RULES), []);
+        s.observe(
+            Duration::from_secs(60),
+            &boosted(60, Some(50), QUIET_BOOST),
+            State::Normal,
+            RULES,
+        );
+        let back = s.observe(Duration::from_secs(62), &lost, State::Normal, RULES);
+        assert_eq!(back, Some((Mode::Custom, Reason::Lost)));
+        // G-Mode with the G key ends it.
+        s.observe(
+            Duration::from_secs(70),
+            &at(60, 5_000, Profile::GMode),
+            State::Normal,
+            RULES,
+        );
+        assert_eq!(asked(&mut s, 80..200, &lost, RULES), []);
+
+        let (mut s, mut other) = (switcher(), 200);
+        assert_eq!(levels(&mut s, 0..60, (88, Some(80)), &mut other, RULES), []);
+        assert_eq!(asked(&mut s, 60..200, &lost, RULES), []);
+    }
+
+    /// FanSentry opened again on a warm laptop, and a reading that failed.
+    #[test]
+    fn a_warm_boost_only_leaves_after_the_calm() {
+        let (mut s, mut boost) = (switcher(), WARM_BOOST);
+        let mut run = |seconds, heat| levels(&mut s, seconds, heat, &mut boost, RULES);
+        assert_eq!(run(0..5, (85, Some(60))), []);
+        assert_eq!(run(5..60, (75, Some(60))), []);
+        for failed in [
+            Reading {
+                boost: None,
+                ..boosted(85, Some(60), 0)
+            },
+            Reading {
+                profile: None,
+                ..boosted(85, Some(60), WARM_BOOST)
+            },
+        ] {
+            assert_eq!(s.trim(Duration::from_secs(60), &failed, RULES), None);
+        }
+        let mut run = |seconds, heat| levels(&mut s, seconds, heat, &mut boost, RULES);
+        assert_eq!(run(61..90, (75, Some(60))), []);
+        assert_eq!(run(90..130, (65, Some(60))), [(120, QUIET_BOOST)]);
+    }
+
+    #[test]
+    fn a_mode_chosen_in_another_program_ends_custom() {
+        let mut s = switcher();
+        s.custom = true;
+        let other = at(60, 2_500, Profile::Quiet);
+        assert_eq!(asked(&mut s, 0..5, &other, RULES), []);
+        let plain = boosted(60, Some(50), 0);
+        assert_eq!(asked(&mut s, 5..100, &plain, RULES), []);
+    }
+
+    #[test]
+    fn after_the_heat_the_mode_of_before_comes_back() {
+        let mut s = switcher();
+        let hot = Reading {
+            cpu_c: Some(92),
+            ..boosted(92, Some(70), WARM_BOOST)
+        };
+        let on = (10, Mode::GMode, Reason::Heat);
+        assert_eq!(asked(&mut s, 0..20, &hot, COOL), [on]);
+        s.status.cooling = true;
+        let cool = at(65, 5_000, Profile::GMode);
+        let off = (50, Mode::Custom, Reason::Heat);
+        assert_eq!(asked(&mut s, 20..51, &cool, COOL), [off]);
+    }
+
+    /// Custom already failed there, so it is not tried again.
+    #[test]
+    fn a_fan_that_stops_in_custom_gets_g_mode_at_once() {
+        let mut s = switcher();
+        let stopped = Reading {
+            cpu_rpm: Some(0),
+            ..boosted(55, Some(45), QUIET_BOOST)
+        };
+        let help = asked(&mut s, 0..8, &stopped, RULES);
+        assert_eq!(help, [(6, Mode::GMode, Reason::Fan)]);
     }
 }

@@ -223,6 +223,9 @@ pub struct Reading {
     pub gpu_rpm: Option<u16>,
     pub profile: Option<Profile>,
     pub g_mode: Option<bool>,
+    /// What is added to the speed of the fans, from 0 to 255: the lower of the two. Only read on a
+    /// laptop where the mode can change.
+    pub boost: Option<u8>,
     /// This model has no such item: not a failure.
     pub no_gpu_sensor: bool,
     pub no_gpu_fan: bool,
@@ -316,6 +319,13 @@ impl Reading {
             .then(|| reader.value("G-Mode", Query::GMode, 0, |v| v <= 1))
             .flatten()
             .map(|v| v == 1);
+        // Without it only the name of the mode is less exact, so it is not a failed reading.
+        let silent = reader.failures.iter().any(|f| f.1 == ReadError::NoReply);
+        let boost = inventory.balanced.filter(|_| !silent).and_then(|_| {
+            let mut one = |fan| reader.source.query(Query::Boost, fan).ok();
+            let (cpu, gpu) = (one(CPU_FAN)?, one(GPU_FAN)?);
+            u8::try_from(cpu).ok().min(u8::try_from(gpu).ok())
+        });
         Reading {
             cpu_c,
             gpu_c,
@@ -323,6 +333,7 @@ impl Reading {
             gpu_rpm,
             profile,
             g_mode,
+            boost,
             no_gpu_sensor: !has_gpu_sensor,
             no_gpu_fan: gpu_fans.is_empty(),
             failures: reader.failures,

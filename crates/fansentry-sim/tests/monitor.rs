@@ -1,4 +1,4 @@
-use fansentry_core::mode::{Mode, SwitchError};
+use fansentry_core::mode::{Mode, SwitchError, QUIET_BOOST, WARM_BOOST};
 use fansentry_core::monitor::{run, Connect, Control, Rules, Snapshot, Watchdog};
 use fansentry_core::{Profile, ReadError, Reading, State};
 use std::sync::mpsc::Receiver;
@@ -14,6 +14,7 @@ const NO_RULES: Rules = Rules {
     rescue: || false,
     restart: || false,
     cool: || false,
+    keep: || true,
     hibernate: || false,
 };
 
@@ -308,7 +309,7 @@ fn nothing_is_sent_right_after_waking_up() {
     let first = snapshots.recv_timeout(Duration::from_secs(15)).unwrap();
     assert_eq!(first.modes.switching, None);
     let (sent, _) = sent_until(&snapshots, |r| r.modes.restarted);
-    assert_eq!(sent, [Mode::Balanced]);
+    assert_eq!(sent, [Mode::Custom]);
     // The firmware rests for 10 s, and only then the 6 s at 0 RPM start to count.
     assert!(woke.elapsed() >= Duration::from_secs(16));
     drop(controls);
@@ -342,20 +343,20 @@ fn sent_until(
 }
 
 #[test]
-fn a_stopped_fan_gets_balanced_again() {
+fn a_stopped_fan_gets_custom() {
     let (controls, snapshots, t) = start_with(stopped(None), Vec::new(), RESTART);
     let (sent, r) = sent_until(&snapshots, |r| r.reading.cpu_rpm > Some(0));
-    assert_eq!(sent, [Mode::Balanced]);
+    assert_eq!(sent, [Mode::Custom]);
     assert!(r.modes.restarted && !r.modes.rescued);
-    assert_eq!(r.reading.profile, Some(Profile::Balanced));
+    assert_eq!(Mode::shown_by(&r.reading), Some(Mode::Custom));
     assert_eq!((r.state, r.modes.problem), (State::Normal, None));
     drop(controls);
     t.join().unwrap();
 }
 
 #[test]
-fn g_mode_comes_only_after_balanced_did_not_help() {
-    // Even with the other option on, Balanced goes first.
+fn g_mode_comes_only_after_custom_did_not_help() {
+    // Even with the other option on, Custom goes first.
     let rules = Rules {
         rescue: || true,
         ..RESTART
@@ -363,7 +364,7 @@ fn g_mode_comes_only_after_balanced_did_not_help() {
     let fault = Some(Fault::OnlyGModeTurns);
     let (controls, snapshots, t) = start_with(stopped(fault), Vec::new(), rules);
     let (sent, r) = sent_until(&snapshots, |r| r.reading.cpu_rpm > Some(0));
-    assert_eq!(sent, [Mode::Balanced, Mode::GMode]);
+    assert_eq!(sent, [Mode::Custom, Mode::GMode]);
     assert!(r.modes.rescued && !r.modes.restarted);
     assert_eq!(r.reading.profile, Some(Profile::GMode));
     drop(controls);
@@ -371,11 +372,11 @@ fn g_mode_comes_only_after_balanced_did_not_help() {
 }
 
 #[test]
-fn a_stopped_graphics_card_fan_gets_balanced_again() {
+fn a_stopped_graphics_card_fan_gets_custom() {
     let connect: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::GpuFanStopped))));
     let (controls, snapshots, t) = start_with(connect, Vec::new(), RESTART);
     let (sent, r) = sent_until(&snapshots, |r| r.reading.gpu_rpm > Some(0));
-    assert_eq!(sent, [Mode::Balanced]);
+    assert_eq!(sent, [Mode::Custom]);
     assert_eq!(r.state, State::Normal);
     drop(controls);
     t.join().unwrap();
@@ -392,7 +393,7 @@ fn fans_that_never_come_back_hibernate_the_laptop_unless_the_person_cancels() {
     let (controls, snapshots, t) = start_with(connect(), Vec::new(), rules);
     let (other, canceled, u) = start_with(connect(), Vec::new(), rules);
     let (sent, r) = sent_until(&snapshots, |r| r.modes.hibernating.is_some());
-    assert_eq!(sent[..2], [Mode::Balanced, Mode::GMode]);
+    assert_eq!(sent[..2], [Mode::Custom, Mode::GMode]);
     assert!(r.modes.hibernating >= Some(50));
     wait_for(&canceled, |r| r.modes.hibernating.is_some());
     other.send(Control::Stay).unwrap();
@@ -409,12 +410,66 @@ fn fans_that_never_come_back_hibernate_the_laptop_unless_the_person_cancels() {
     u.join().unwrap();
 }
 
+/// The case that led to Custom: G-Mode off on a cold laptop, without and with the help.
+#[test]
+fn leaving_g_mode_cold_ends_in_custom_with_the_fans_turning() {
+    let cool: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::Cool))));
+    let (controls, snapshots, t) = start_with(cool, Vec::new(), RESTART);
+    controls.send(Control::Switch(Mode::Balanced)).unwrap();
+    wait_for(&snapshots, |r| r.reading.cpu_rpm == Some(0));
+    let (sent, r) = sent_until(&snapshots, |r| {
+        r.modes.restarted && r.reading.cpu_rpm > Some(0)
+    });
+    assert_eq!(sent, [Mode::Custom]);
+    assert_eq!((r.reading.cpu_rpm, r.state), (Some(3_485), State::Normal));
+    // Chosen by the person, it never stops at all.
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    wait_for(&snapshots, |r| r.reading.cpu_rpm == Some(5_000));
+    controls.send(Control::Switch(Mode::Custom)).unwrap();
+    let r = wait_for(&snapshots, |r| {
+        r.modes.switching.is_none() && Mode::shown_by(&r.reading) == Some(Mode::Custom)
+    });
+    assert_ne!(r.reading.cpu_rpm, Some(0));
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// Fans already at 0 RPM get time to answer to the boost before G-Mode comes on.
+#[test]
+fn custom_gets_time_to_start_a_stopped_fan() {
+    let (controls, snapshots, t) = start_with(stopped(Some(Fault::FansStay)), Vec::new(), RESTART);
+    controls.send(Control::Switch(Mode::Custom)).unwrap();
+    wait_for(&snapshots, |r| r.reading.boost == Some(QUIET_BOOST));
+    let began = std::time::Instant::now();
+    wait_for(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
+    assert!(began.elapsed() >= Duration::from_secs(10));
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
+fn custom_speeds_up_on_a_warm_laptop() {
+    let warm: Connect = Box::new(|| {
+        let mut s = Simulator::new(Scenario::Cool);
+        s.fault = Some(Fault::Heats(84));
+        Ok(Box::new(s))
+    });
+    let (controls, snapshots, t) = start_with(warm, Vec::new(), NO_RULES);
+    controls.send(Control::Switch(Mode::Custom)).unwrap();
+    wait_for(&snapshots, |r| r.reading.boost == Some(QUIET_BOOST));
+    let r = wait_for(&snapshots, |r| r.reading.boost == Some(WARM_BOOST));
+    assert_eq!((r.modes.switching, r.modes.problem), (None, None));
+    assert_eq!(r.reading.cpu_rpm, Some(4_182));
+    drop(controls);
+    t.join().unwrap();
+}
+
 #[test]
 fn a_refused_command_does_not_stop_the_tries() {
     let refuses = stopped(Some(Fault::Refuses));
     let (controls, snapshots, t) = start_with(refuses, Vec::new(), RESTART);
     let (sent, r) = sent_until(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
-    assert_eq!(sent, [Mode::Balanced, Mode::GMode]);
+    assert_eq!(sent, [Mode::Custom, Mode::GMode]);
     assert!(!r.modes.restarted && r.modes.problem == Some(SwitchError::Refused));
     drop(controls);
     t.join().unwrap();

@@ -239,7 +239,10 @@ fn line(timestamp: &str, l: &Reading, state: State) -> String {
         field(l.gpu_c),
         field(l.cpu_rpm),
         field(l.gpu_rpm),
-        field(l.profile.map(|p| p.id())),
+        field(l.profile.map(|p| match l.boost {
+            Some(boost @ 1..) => format!("{} +{boost}", p.id()),
+            _ => p.id(),
+        })),
         l.g_mode.map_or("", |g| if g { "yes" } else { "no" }),
     )
 }

@@ -26,7 +26,7 @@
 
 ![FanSentry window with simulated data](docs/screenshots/window.png)
 
-- **Balanced or G-Mode:** one click in the window or in the tray menu. Only on the Dell G15 5515.
+- **Balanced, Custom or G-Mode:** one click in the window or in the tray menu. Only on the Dell G15 5515. See [which one to use](#which-mode-to-use).
 - **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel. After a few weeks, it also says if the laptop runs hotter than before for the same work, a sign that it may need cleaning.
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
 - **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
@@ -35,9 +35,23 @@
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
 - **Three languages:** English, Brazilian Portuguese and Spanish.
 
-**The mode changes only when you choose it or when the laptop needs help:** a stopped or slow fan, or a hot CPU. See [what it does in each case](#when-a-fan-stops-or-the-cpu-gets-hot). You can turn this off in Settings. Each change is checked, and a failure is shown. Switching works on the real G15 5515 in both directions. On other models FanSentry only reads the fans.
+**The mode changes only when you choose it or when the laptop needs help:** a stopped or slow fan, or a hot CPU. See [what it does in each case](#when-a-fan-stops-or-the-cpu-gets-hot). You can turn this off in Settings. Each change is checked, and a failure is shown. Switching between Balanced and G-Mode works on the real G15 5515 in both directions. On other models FanSentry only reads the fans.
 
-Both modes belong to the laptop, which keeps driving the fans even if FanSentry closes. FanSentry never sets a fan speed itself. It uses no network, collects no data and installs no driver.
+The laptop keeps driving the fans in every mode, even if FanSentry closes. FanSentry never sets an exact fan speed: in Custom it only adds to the speed the laptop chose. It uses no network, collects no data and installs no driver.
+
+## Which mode to use
+
+| Mode | What it does | When to use it |
+|---|---|---|
+| **Balanced** | The laptop's own profile, untouched. It can stop both fans while the graphics card is cool | You want silence, and do not mind the fans stopping |
+| **Custom** | Balanced plus a boost, so the fans never stop: about 3,800 RPM, and about 4,200 while the laptop is warm | You want the fans always turning, without the noise of G-Mode |
+| **G-Mode** | The laptop's strongest cooling, about 5,000 RPM | Games and heavy work |
+
+"Warm" is the CPU at 80 °C or more, or the graphics card at 68 °C or more, for 10 seconds. The boost goes down again after 30 seconds with the CPU at 70 °C or less and the graphics card at 65 °C or less.
+
+- **What was tested:** the boost was measured on the real G15 5515 with the graphics card between 44 and 54 °C, and the fans did not stop. **Custom was not tested in a game or under heavy load yet.**
+- **If FanSentry closes,** the laptop keeps the last boost, but nothing raises it when the laptop warms up. To go back to the original behavior, choose Balanced before you close it.
+- **It is not the Custom profile of Alienware Command Center,** which FanSentry never selects.
 
 ## Install
 
@@ -72,7 +86,7 @@ To uninstall:
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Remove
 ```
 
-If G-Mode is on, choose Balanced first: the laptop keeps the last mode.
+If G-Mode or Custom is on, choose Balanced first: the laptop keeps the last mode.
 
 The history stays in `%LOCALAPPDATA%\FanSentry`. Delete that folder if you do not want to keep it.
 
@@ -82,21 +96,22 @@ On the G15 5515, FanSentry acts by itself in these cases. All of this is on by d
 
 | What happens | What FanSentry does | Seen on the real laptop? |
 |---|---|---|
-| Either fan stays at 0 RPM for 6 seconds in Balanced, even with a cool CPU | Sends Balanced again. If that is not enough, turns G-Mode on and leaves it on | Yes. G-Mode got the fans going all 3 times. Sending Balanced again did not help |
-| CPU at 85 °C or more with its fan below 3,000 RPM for 20 seconds | Shows an alert and turns G-Mode on. Goes back to Balanced after 30 seconds at 70 °C or less | Yes, including the return |
-| CPU above 90 °C for 10 seconds in Balanced | Turns G-Mode on, and goes back in the same way | Only in simulation |
+| Either fan stays at 0 RPM for 6 seconds in Balanced, even with a cool CPU | Turns Custom on and leaves it on. If the fan is still at 0 RPM about 10 seconds later, turns G-Mode on and leaves it on | In part. G-Mode got the fans going all 3 times. Custom with a fan that had already stopped was not tested |
+| CPU at 85 °C or more with its fan below 3,000 RPM for 20 seconds | Shows an alert and turns G-Mode on. Goes back to the previous mode after 30 seconds at 70 °C or less | Yes, including the return to Balanced. The return to Custom, only in simulation |
+| CPU above 90 °C for 10 seconds in Balanced or Custom | Turns G-Mode on, and goes back in the same way | Only in simulation |
 | A fan at 0 RPM for 45 seconds with the laptop at 75 °C or more, or the CPU at 98 °C or more for 10 seconds | Opens the window, counts 60 seconds and **hibernates the laptop**, which keeps what is open. You can cancel, and it stops by itself if the problem ends | Only in simulation |
 
-FanSentry never turns off a G-Mode you chose. If you close it while it is helping, G-Mode stays on.
+FanSentry never turns off a G-Mode you chose. If you close it while it is helping, the mode it turned on stays on. While Alienware Command Center is running, FanSentry does not change the mode.
 
 **It does not replace the laptop's own heat protection.** If the alert does not go away, save your work, shut down, unplug the charger and hold the power button for 30 seconds.
 
 <details>
 <summary>More about the fans and the alert</summary>
 
-- **Fans that stop:** on the maintainer's laptop it happened in Balanced, after turning it on. [Other owners report](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) fans that only turn again after G-Mode is switched on and off. In 4.5 hours with Alienware Command Center in its Custom profile they did not stop, so if that works for you, keep it.
+- **Fans that stop:** on the maintainer's laptop it happens in Balanced while the graphics card is cool. After leaving G-Mode, both fans stopped in 4 of 4 times with it at 41 to 45 °C, about 24 seconds later, even with a warm CPU. At 49 °C or more they kept turning in 30 of 30. Once stopped, they came back by themselves only with the graphics card near 64 °C. [Other owners report](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) fans that only turn again after G-Mode is switched on and off. In 4.5 hours with Alienware Command Center in its own Custom profile they did not stop, so if that works for you, keep it.
 - **Slow fan:** it showed up under heavy use, when Balanced took up to 3 minutes to speed the fan up. With G-Mode, it took about 10 seconds.
 - **Graphics card fan:** it only raises an alert when it stops. Nobody measured yet how slow is too slow for it.
+- **A boost set by another program** is left as it is until the mode changes.
 - **If you go back to Balanced while the CPU is still hot,** FanSentry waits for it to cool to 80 °C before acting on the heat again.
 - **Other models only get the alert.** The limit there is 40% of the maximum speed the laptop reports, or 1,000 RPM in quiet profiles. It avoids false alarms, but it can miss a fan that is stuck at a higher speed.
 - **A stopped fan at 75 °C or more** also raises the alert, after 10 seconds.
@@ -178,7 +193,7 @@ Protections, known limits and sources are in [docs/SECURITY.md](docs/SECURITY.md
 
 ## What is next
 
-A test of the keyboard light effects on the laptop. After that, a fan curve. Details are in the [plan](PLAN.md).
+A test of Custom in a game, and of the keyboard light effects on the laptop. After that, a fan curve. Details are in the [plan](PLAN.md).
 
 ## License
 

@@ -2,7 +2,7 @@
 
 Lightweight open source temperature and fan monitor for Dell G and Alienware laptops, tested on the Dell G15 5515. Later, thermal profile switching with stuck fan protection.
 
-**Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Stage 4 works in the simulator, and switching to G-Mode and back was tested once on the real laptop. AWCC was uninstalled from the maintainer's laptop on this date. Protections are in `docs/SECURITY.md`.
+**Status (2026-12-24):** Stages 1 to 3 work on the real laptop: terminal, tray and window, in English, Brazilian Portuguese and Spanish. One day of normal use is still missing. Stage 4 works in the simulator, and switching to G-Mode and back was tested once on the real laptop. AWCC was uninstalled from the maintainer's laptop on this date. On 2026-12-28 the maintainer approved a third mode, Custom, after measuring its boost on the laptop. Protections are in `docs/SECURITY.md`.
 
 Name search on 2026-12-24: no program called FanSentry on the web or on GitHub. The Brazilian trademark office (INPI) was not checked yet (there is a software company called Sentry).
 
@@ -71,11 +71,12 @@ The core depends on a reading interface (`trait`), not on WMI. So the same tests
    - `Thermal_Information`: `0x02`, `0x03`, `0x04`, `0x05`, `0x09`, `0x0B`, `0x0C`
    - `GameShiftStatus`: only `0x02`. **Operation `0x01` of the same method toggles G-Mode**, so allowing by method name is not enough.
 
-   From Stage 4 on, and only after the maintainer's approval, there are two commands, in a list of their own:
+   From Stage 4 on, and only after the maintainer's approval, there are three commands, in a list of their own:
    - `Thermal_Control` `0x01`: only with the Balanced code the firmware lists, or `0xAB` (G-Mode).
    - `GameShiftStatus` `0x01`: at most once in each direction (going, and back to Balanced if that fails), always right after reading the state.
+   - `Thermal_Control` `0x02`: the boost of one fan, only 0, 85 or 102 out of 255. Approved on 2026-12-28. It adds to the speed the firmware chose, according to the [Linux documentation](https://docs.kernel.org/admin-guide/laptops/alienware-wmi.html).
 
-   Writing a fan speed (`Thermal_Control` `0x02`) and selecting Custom (`0x00`) do not exist in the code.
+   Writing an exact fan speed and selecting profile `0x00` (the Custom of AWCC) do not exist in the code.
 2. **Validate every reading.** `0xFFFFFFFF` is an error. Impossible values show as "no reading", never as a number.
 3. **Profiles come from the firmware.** Never assume `0xA0` exists.
 4. **Errors are shown to the user.** No failure is silently ignored.
@@ -98,7 +99,7 @@ Initial values, to be calibrated with the real history:
 - **Not stuck:** fan stopped while the laptop is cool.
 - **No reading** for several attempts also raises an alert.
 
-On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement. With two CPU fans, the smaller maximum counts. In Quiet, Cool, Low power and Custom the limit is 1,000 RPM, because those profiles slow the fan on purpose.
+On other models the speed limit is 40% of the maximum the firmware reports (1,000 RPM if it reports none). This is a guess against false alarms, not a measurement. With two CPU fans, the smaller maximum counts. In Quiet, Cool, Low power and the Custom of AWCC (`0x00`) the limit is 1,000 RPM, because those profiles slow the fan on purpose.
 
 Up to Stage 3 it **only warns and records**. For what it does about a slow or stopped fan, see Stage 4. Whether that frees the fan was not tested on this laptop.
 
@@ -144,7 +145,7 @@ Goals: CPU near 0% and less than 20 MB of RAM. The real tray uses 32 MB, of whic
 
 ### Stage 4: modes, only after the maintainer's approval
 
-Everything below except the last item is written and passes in the simulator (`crates/fansentry-sim/tests/modes.rs` and `monitor.rs`). The maintainer approved the two commands on 2026-12-24 and made the first switch on the laptop, both ways:
+The items below are written and pass in the simulator (`crates/fansentry-sim/tests/modes.rs` and `monitor.rs`). A box is ticked only after the check it describes. The maintainer approved the first two commands on 2026-12-24 and made the first switch on the laptop, both ways:
 
 | Moment | Result |
 |---|---|
@@ -155,16 +156,20 @@ Everything below except the last item is written and passes in the simulator (`c
 For about 6 s after each switch the firmware reports 0 RPM for both fans. The next numbers (4,900 RPM on the way back) suggest that they did not stop.
 
 - [x] Balanced and G-Mode, checking the result after each switch. G-Mode also checks that the CPU fan reaches 4,000 RPM within 20 s
+- [x] Measure the boost on the laptop, with the maintainer watching (2026-12-28, table below)
+- [ ] Custom mode: the firmware's Balanced with a boost of 85, or 102 while the laptop is warm (CPU at 80 °C or more, or graphics card at 68 °C or more, for 10 s), and 85 again after 30 s with the CPU at 70 °C or less and the graphics card at 65 °C or less (passes in the simulator)
+- [ ] Custom in a game and under heavy load, on the laptop. To find out: whether the firmware adds its own speed to the boost when warm
+- [ ] The boost after sleep and after a restart, on the laptop. While FanSentry runs in Custom, it sets the boost again if it is gone (passes in the simulator)
 - [ ] A failure shows in the window, in the tray menu and in a notification
 - [ ] No command while AWCC is open. It still matters to other users, although this laptop no longer has AWCC
-- [ ] Option to turn G-Mode on if a fan stays slow, on by default since 2026-12-24, back to Balanced when the CPU cools down (on the laptop on 2026-12-25 the fan sped up all three times)
-- [ ] Cool a hot CPU: above 90 °C for 10 s in Balanced, turn G-Mode on; at 70 °C or less for 30 s, go back to Balanced. On by default, asked for by the maintainer on 2026-12-24 (passes in the simulator, not seen on the laptop)
-- [ ] Get a stopped CPU fan going again: send Balanced once more and, if it stays at 0 RPM, turn G-Mode on, until the person chooses Balanced. At any temperature, on by default (G-Mode worked twice on the laptop on 2026-12-25; the rules changed after that pass in the simulator)
+- [ ] Option to turn G-Mode on if a fan stays slow, on by default since 2026-12-24, back to the previous mode when the CPU cools down (on the laptop on 2026-12-25 the fan sped up all three times; going back to Custom only passes in the simulator)
+- [ ] Cool a hot CPU: above 90 °C for 10 s in Balanced or Custom, turn G-Mode on; at 70 °C or less for 30 s, go back to the previous mode. On by default, asked for by the maintainer on 2026-12-24 (passes in the simulator, not seen on the laptop)
+- [ ] Get a stopped CPU fan going again: after 6 s at 0 RPM in Balanced, turn Custom on and, if it stays at 0 RPM, G-Mode. The one that came on stays until the person chooses another mode. At any temperature, on by default (G-Mode worked all 3 times on the laptop; Custom first passes in the simulator)
 - [ ] Graphics card fan at 0 RPM: same help as the CPU fan, and an alert of its own. In 15,000 readings it never went below 1,900 RPM while the CPU fan was turning. No limit for a slow one yet: the card never passed 71 °C in the history (passes in the simulator)
 - [ ] Emergency hibernation, on by default: a fan at 0 RPM for 45 s at 75 °C or more, or the CPU at 98 °C or more for 10 s, then a 60 s countdown with a button to cancel. Asked for by the maintainer on 2026-12-24 (countdown and cancel pass in the simulator; the real hibernation is missing)
 - [ ] Cooling report: compares the CPU temperature of the last 14 days with the first 14 days of use, for the same mode and CPU use, plugged in and with the graphics card idle. 7 °C hotter suggests a cleaning. "I cleaned it" starts over. The room temperature is not known and may change it (needs weeks on the laptop)
 - [ ] Watchdog in a separate process, which opens the tray again if it crashes, at most 3 times per hour
-- [ ] Leave the Custom profile that AWCC may have left on, by choosing Balanced
+- [ ] Leave the Custom profile (`0x00`) that AWCC may have left on, by choosing Balanced
 - [x] Test on the laptop, with the maintainer present
 - [x] Do not show those 0 RPM as if the fans had stopped: for at most 10 s the speed reads "adjusting" (simulator)
 - [x] Measure the background memory again with the watchdog (3.5 + 2.1 MB for 1 minute on the installed copy) and correct the comparison in the READMEs
@@ -178,21 +183,53 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 | 16:23:52 | 16:25:07 to 16:27:57 | 65 °C, up to 87 | 48 to 63 °C |
 | 21:06:33 | 21:08:11 to 21:10:53 | 66 °C, up to 91 | 50 to 65 °C |
 
-Both times Windows had started through Fast Startup, about 75 to 100 s earlier. [Owners report the same fault](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf): the fan drops to 0 RPM or a low speed, stops following the temperature, and only G-Mode on and off gets it going. In 15,000 readings Balanced never went below 2,000 RPM otherwise, so FanSentry now acts after 6 s at 0 RPM from 60 °C, before the alert.
+Both times Windows had started through Fast Startup, about 75 to 100 s earlier. [Owners report something similar](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf): the fan drops to 0 RPM or a low speed, stops following the temperature, and only G-Mode on and off gets it going. In 15,000 readings Balanced never went below 2,000 RPM otherwise, so FanSentry now acts after 6 s at 0 RPM from 60 °C, before the alert.
 
 They most likely really stopped: the graphics card warmed up the whole time, and the CPU fell from 91 to 80 °C in about 13 s when the fans came back. The maintainer noticed the heat too. The cause is not known. FanSentry had sent no command. The old rule took 2.5 minutes to alert, so there is now a rule for a stopped fan. Replayed over the 14,000 readings of that day, it matches only those two periods.
 
-**Third start with stopped fans (2026-12-25):** again after Fast Startup. The fans stopped at 02:17:48 with the CPU at 66 °C. Balanced sent again at 02:17:54 did not help; G-Mode at 02:18:05 got them going in about 6 s. Balanced came back at 02:18:54 and they stopped 24 s later, at 53 °C, until G-Mode came on at 02:20:19. The CPU had gone from 56 to 78 °C in 4 s. So the maintainer approved acting at any temperature and not going back to Balanced by itself after a stopped fan. Not known: whether 0 RPM in Balanced below about 55 °C is normal for this firmware. The history has no steady speed there, only fans slowing down. If it is, G-Mode will come on more often than needed.
+**Third start with stopped fans (2026-12-25):** again after Fast Startup. The fans stopped at 02:17:48 with the CPU at 66 °C. Balanced sent again at 02:17:54 did not help; G-Mode at 02:18:05 got them going in about 6 s. Balanced came back at 02:18:54 and they stopped 24 s later, at 53 °C, until G-Mode came on at 02:20:19. The CPU had gone from 56 to 78 °C in 4 s. So the maintainer approved acting at any temperature and not going back to Balanced by itself after a stopped fan. It was not known then whether 0 RPM in Balanced on a cool laptop is normal for this firmware. The measurements of 2026-12-28 below suggest that it is.
 
-**With AWCC the fans never stopped (checked on 2026-12-25):** the maintainer pointed this out, and the history agrees. In about 8,000 readings with the AWCC Custom profile, on 2026-12-24 from 08:40 to 13:11, the CPU fan stayed between 3,400 and 4,000 RPM, even at 55 °C, and never read 0. AWCC was uninstalled around 13:14, and every stop came later, in Balanced. So Balanced without AWCC is the likely trigger, not a broken fan. Limits: those 4.5 hours have no start of the laptop, which is when the stops happen.
+**With AWCC the fans never stopped (checked on 2026-12-25):** the maintainer pointed this out, and the history agrees. In about 8,000 readings with the AWCC Custom profile, on 2026-12-24 from 08:40 to 13:11, the CPU fan stayed between 3,400 and 4,000 RPM, even at 55 °C, and never read 0. AWCC was uninstalled around 13:14, and every stop came later, in Balanced. So Balanced without AWCC is the likely trigger, not a broken fan. AWCC most likely kept them turning with a boost, but that was not seen. Limits: those 4.5 hours have no start of the laptop.
 
-The maintainer asked for the program to get the fans going by itself, Balanced first and G-Mode only as the second option. Both use the commands already approved for this stage. If the fan stops again within 10 minutes, G-Mode comes at once, and after 4 tries there is only one every 10 minutes. Whether sending Balanced again helps the real fan is not known.
+**Why the fans stop in Balanced (2026-12-28):** it follows the graphics card, not the start of the laptop. In the history from 2026-12-24 to 2026-12-28, after leaving G-Mode for Balanced:
 
-**Change to the watchdog:** the first plan had it turn G-Mode on if the main program died. In Stage 4 the firmware drives the fans in both modes, so a crash leaves cooling as it was. The watchdog only reopens the tray, and the tray acts on a stuck fan if the option is on. This way a single process sends commands. Stage 5 must review this, because a custom curve depends on the program being alive.
+| Graphics card | Both fans |
+|---|---|
+| 41 to 45 °C | Stopped in 4 of 4 times |
+| 49 °C or more | Kept turning in 30 of 30 |
+
+They stop about 24 s after the switch, even if the CPU is warm, and came back by themselves only with the graphics card near 64 °C. So 0 RPM with a cool graphics card looks like how this Balanced works. Dell does not document it, and nothing between 45 and 49 °C was seen.
+
+**Boost measured on the laptop (2026-12-28),** with the maintainer watching. Each trial ended in G-Mode.
+
+| Profile | Boost, out of 255 | CPU / graphics card fan |
+|---|---|---|
+| `0x00` (Custom of AWCC) | 0 | Both at 0 RPM after 24 s, graphics card at 43 °C |
+| `0x00`, then Balanced: same speeds | 102 | 4,200 / 3,900 RPM |
+| | 77 | 3,200 / 3,000 RPM |
+| | 51 | 2,100 / 1,900 RPM |
+| | 26 | 1,000 / 1,000 RPM |
+
+No fan stopped with a boost, with the graphics card between 44 and 54 °C. The boost works the same over Balanced, so the app never needs profile `0x00`. The 85 of Custom was chosen between 77 and 102 for about 3,500 RPM.
+
+**Custom in the app (2026-12-28):** the first time on the laptop, from G-Mode with the graphics card at 48 °C, the fans slowed down in about 20 s and held 3,800 / 3,600 RPM, 300 more than expected. No stop in the first minutes. The 102 of a warm laptop, set by the app, was not seen yet.
+
+Not tested:
+- Custom in a game or under heavy load.
+- Whether the firmware adds its own speed to the boost on a warm laptop. That is why FanSentry raises the boost itself.
+- Whether a boost starts a fan that had already stopped. If it does not, G-Mode comes on about 10 s later.
+- Whether the boost survives sleep or a restart.
+
+**Help for a stopped fan:** the maintainer asked for the program to get the fans going by itself, with G-Mode only as the second option. The first option was sending Balanced again, which never helped. Since 0.6.0 it is Custom. If the fan stops again within 10 minutes, G-Mode comes at once, and after 4 tries there is only one every 10 minutes.
+
+**Change to the watchdog:** the first plan had it turn G-Mode on if the main program died. In Stage 4 the firmware drives the fans in every mode, so a crash leaves the mode as it was. In Custom the boost also stays at its last level, over the firmware's Balanced, and is not raised until the tray is open again. The watchdog only reopens the tray, and the tray acts on a stuck fan if the option is on. This way a single process sends commands. Stage 5 must review this, because a custom curve depends on the program being alive.
 
 **Known limit:** if Dell's own interface stops replying, the watchdog cannot act either. In that case it warns to shut down.
 
 ### Stage 5: custom curve, the riskiest part
+
+The Custom mode of Stage 4 is not this: it has two fixed boosts. A full curve, chosen by the person, is still in the future.
+
 - [ ] A new approval, after Stage 4 has run well for at least two weeks
 - [ ] A minimum speed the curve never goes below, calibrated on the laptop
 - [ ] Back to Balanced on exit, suspend, screen lock or error
@@ -240,7 +277,7 @@ Ideas from AWCC, set aside for now:
 | AWCC feature | In FanSentry | Stage |
 |---|---|---|
 | Temperature and speed | Home screen, with history | 1 to 3 |
-| Thermal profiles and G-Mode | Three modes in one click: Balanced, G-Mode and Custom | 4 and 5 |
+| Thermal profiles and G-Mode | Three modes in one click: Balanced, Custom and G-Mode | 4 |
 | Fan curve | Editor with a safe minimum | 5 |
 | Lights (AlienFX) | Color per zone, brightness, effects and saved themes | 6 |
 | Library and per-game profiles | List of rules: game and mode | 6 |

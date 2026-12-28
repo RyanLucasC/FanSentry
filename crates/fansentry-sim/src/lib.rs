@@ -9,13 +9,16 @@ pub enum Scenario {
     Load,
     GMode,
     Stuck,
-    /// Both fans at 0 RPM in Balanced, as seen after turning the laptop on. Sending the mode again
-    /// gets them going, which is a guess about the real one.
+    /// Both fans at 0 RPM in Balanced, as seen on a cold laptop. That a boost gets fans that already
+    /// stopped going is a guess: on the real one it kept them from stopping.
     Stopped,
     /// Only the graphics card fan stopped.
     GpuFanStopped,
     /// Both fans stopped, whatever the mode, and the CPU goes on heating up.
     Emergency,
+    /// Cold graphics card, in G-Mode. Without a boost, Balanced stops both fans, as measured on the G15
+    /// 5515 on 2026-12-28.
+    Cool,
     /// Too hot in Balanced, and cool enough in G-Mode to go back.
     Hot,
     /// Dell's interface stopped replying.
@@ -29,7 +32,7 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [(&'static str, Scenario); 12] = [
+    pub const ALL: [(&'static str, Scenario); 13] = [
         ("idle", Scenario::Idle),
         ("load", Scenario::Load),
         ("g-mode", Scenario::GMode),
@@ -37,6 +40,7 @@ impl Scenario {
         ("stopped", Scenario::Stopped),
         ("gpu-stopped", Scenario::GpuFanStopped),
         ("emergency", Scenario::Emergency),
+        ("cool", Scenario::Cool),
         ("hot", Scenario::Hot),
         ("silent", Scenario::Silent),
         ("faulty", Scenario::Faulty),
@@ -67,6 +71,10 @@ pub enum Fault {
     FansStay,
     /// Stopped fans stay stopped in Balanced, and only G-Mode gets them going.
     OnlyGModeTurns,
+    /// The boost command is accepted and changes nothing.
+    IgnoresBoost,
+    /// The CPU is at this temperature outside G-Mode.
+    Heats(u32),
     /// The mode changes and the fans really stop.
     FansStop,
 }
@@ -85,6 +93,8 @@ pub struct Simulator {
     pub failing_reads: u32,
     /// Current profile and Game Shift, once a command changed them.
     changed: Option<(u32, u32)>,
+    /// Boost of the CPU fan and of the graphics card fan.
+    pub boost: [u32; 2],
 }
 
 impl Simulator {
@@ -101,7 +111,7 @@ impl Simulator {
 
     fn mode(&self) -> (u32, u32) {
         self.changed.unwrap_or(match self.scenario {
-            Scenario::GMode => (0xAB, 1),
+            Scenario::GMode | Scenario::Cool => (0xAB, 1),
             _ => (0x97, 0),
         })
     }
@@ -115,6 +125,7 @@ impl Simulator {
             zeros: 0,
             failing_reads: 0,
             changed: None,
+            boost: [0; 2],
         }
     }
 }
@@ -149,6 +160,16 @@ impl Source for Simulator {
                     };
                 }
             }
+            ("Thermal_Control", number) if number & 0xFF == 2 => {
+                let fan = match number >> 8 & 0xFF {
+                    0x32 => 0,
+                    0x33 => 1,
+                    _ => return Ok(u32::MAX),
+                };
+                if self.fault != Some(Fault::IgnoresBoost) {
+                    self.boost[fan] = number >> 16;
+                }
+            }
             ("GameShiftStatus", 1) => {
                 if self.fault != Some(Fault::IgnoresToggle) {
                     self.changed = Some((profile, 1 - shift));
@@ -174,6 +195,7 @@ impl Source for Simulator {
             Scenario::Stopped => (80, 60, 0, 0, 0x97, 0),
             Scenario::GpuFanStopped => (78, 72, 2_900, 0, 0x97, 0),
             Scenario::Emergency => (96, 80, 0, 0, 0x97, 0),
+            Scenario::Cool => (60, 42, 5_000, 4_700, 0xAB, 1),
             Scenario::Hot => (94, 78, 3_600, 3_300, 0x97, 0),
             Scenario::Silent => return Err(ReadError::NoReply),
             Scenario::OtherModel => {
@@ -199,15 +221,24 @@ impl Source for Simulator {
                     (_, Scenario::Emergency) => (cpu, cpu_speed, gpu_speed),
                     (0xAB, Scenario::Hot) => (68, 5_000, 4_700),
                     (0xAB, _) => (cpu.min(82), 5_000, 4_700),
+                    (_, Scenario::Cool) => (60, 0, 0),
                     (_, Scenario::GMode) => (88, 3_400, 3_100),
-                    (_, Scenario::Stopped | Scenario::GpuFanStopped)
-                        if self.fault != Some(Fault::OnlyGModeTurns) =>
-                    {
-                        (72, 2_500, 2_500)
-                    }
                     _ => (cpu, cpu_speed, gpu_speed),
                 };
             }
+        }
+        let deaf = matches!(
+            self.fault,
+            Some(Fault::FansStay | Fault::OnlyGModeTurns | Fault::FansStop)
+        );
+        if profile != 0xAB && !deaf && self.scenario != Scenario::Emergency {
+            // Measured: 41 and 38 RPM for each point. Whether it adds to the speed of a warm laptop is
+            // not known, so here it does not.
+            cpu_speed = cpu_speed.max(self.boost[0] * 41);
+            gpu_speed = gpu_speed.max(self.boost[1] * 38);
+        }
+        if let (Some(Fault::Heats(c)), false) = (self.fault, profile == 0xAB) {
+            cpu = c;
         }
         if query == Query::Speed && self.zeros > 0 {
             self.zeros -= 1;
@@ -226,7 +257,8 @@ impl Source for Simulator {
             (Query::MaxSpeed, 0x32) => 5_000,
             (Query::MaxSpeed, 0x33) => 4_700,
             (Query::CurrentProfile, _) => profile,
-            (Query::Boost, 0x32 | 0x33) => 0,
+            (Query::Boost, 0x32) => self.boost[0],
+            (Query::Boost, 0x33) => self.boost[1],
             (Query::GMode, _) => g,
             _ => error,
         })

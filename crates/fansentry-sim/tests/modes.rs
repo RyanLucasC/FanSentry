@@ -1,6 +1,6 @@
 //! Switching modes, with everything that can go wrong. No hardware is involved.
 
-use fansentry_core::mode::{refresh, switch, Command, Mode, SwitchError};
+use fansentry_core::mode::{switch, Command, Mode, SwitchError};
 use fansentry_core::{Inventory, Profile, Reading, Source};
 use fansentry_sim::{Fault, Scenario, Simulator};
 use std::time::Duration;
@@ -45,22 +45,62 @@ fn goes_to_g_mode_and_back() {
     assert_eq!((state(&mut s), s.commands.len()), (BALANCED, 4));
 }
 
+fn sent(s: &Simulator) -> Vec<(&'static str, u32)> {
+    s.commands.iter().map(|c| c.call()).collect()
+}
+
+const THERMAL: &str = "Thermal_Control";
+const SHIFT: (&str, u32) = ("GameShiftStatus", 1);
+
+/// The boost comes after the profile on the way in, and leaves after the next mode is on.
 #[test]
-fn balanced_can_be_sent_again() {
-    let i = Inventory::discover(&mut Simulator::new(Scenario::Idle)).unwrap();
-    let mut s = Simulator::new(Scenario::Stopped);
-    // A plain switch has nothing to do.
-    assert_eq!(change(&mut s, Mode::Balanced), Ok(()));
+fn custom_is_balanced_with_a_boost() {
+    let mut s = Simulator::new(Scenario::Cool);
+    assert_eq!(change(&mut s, Mode::Custom), Ok(()));
+    let on = [(THERMAL, 0x0055_3202), (THERMAL, 0x0055_3302)];
+    assert_eq!(sent(&s), [SHIFT, (THERMAL, 0x9701), on[0], on[1]]);
+    assert_eq!((state(&mut s), s.boost), (BALANCED, [85, 85]));
+    // Again: nothing to do.
+    s.commands.clear();
+    assert_eq!(change(&mut s, Mode::Custom), Ok(()));
     assert!(s.commands.is_empty());
-    let again = refresh(&mut s, i.balanced.unwrap(), &mut |_| true);
-    assert_eq!((again, s.commands.len(), toggles(&s)), (Ok(()), 1, 0));
+
+    let off = [(THERMAL, 0x3202), (THERMAL, 0x3302)];
+    assert_eq!(change(&mut s, Mode::Balanced), Ok(()));
+    assert_eq!((sent(&s), s.boost), (off.to_vec(), [0, 0]));
+    change(&mut s, Mode::Custom).unwrap();
+    s.commands.clear();
+    assert_eq!(change(&mut s, Mode::GMode), Ok(()));
+    assert_eq!(sent(&s), [SHIFT, (THERMAL, 0xAB01), off[0], off[1]]);
+    assert_eq!((state(&mut s), s.boost), (G_MODE, [0, 0]));
+}
+
+#[test]
+fn a_boost_that_fails_is_reported_and_never_blocks_g_mode() {
+    let mut s = Simulator::new(Scenario::Cool);
+    s.fault = Some(Fault::IgnoresBoost);
+    let failed = Err(SwitchError::NotConfirmed);
+    assert_eq!(change(&mut s, Mode::Custom), failed);
     assert_eq!(state(&mut s), BALANCED);
-    // Going to sleep: nothing is sent.
-    let asleep = refresh(&mut s, i.balanced.unwrap(), &mut |_| false);
-    assert_eq!(
-        (asleep, s.commands.len()),
-        (Err(SwitchError::NotConfirmed), 1)
+    s.boost = [85, 85];
+    assert_eq!(change(&mut s, Mode::Balanced), failed);
+    assert_eq!(change(&mut s, Mode::GMode), Ok(()));
+    assert_eq!(state(&mut s), G_MODE);
+}
+
+/// The laptop goes to sleep between the profile and the boost.
+#[test]
+fn no_boost_goes_out_after_the_go_ahead_ends() {
+    let balanced = Inventory::discover(&mut Simulator::new(Scenario::Idle)).unwrap();
+    let mut s = Simulator::new(Scenario::Load);
+    let result = switch(
+        &mut s,
+        balanced.balanced.unwrap(),
+        Mode::Custom,
+        &mut |_| false,
     );
+    assert_eq!(result, Err(SwitchError::NotConfirmed));
+    assert!(s.commands.is_empty());
 }
 
 #[test]

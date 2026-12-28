@@ -72,7 +72,7 @@ export component MainWindow inherits Window {
     in property <bool> hot;
     in property <bool> tray-number;
     callback tray-number-clicked();
-    // Balanced or G-Mode. The buttons only exist on a tested laptop.
+    // Balanced, Custom or G-Mode. The buttons only exist on a tested laptop.
     in property <bool> modes-available;
     // Position in the choice, or -1 for any other profile.
     in property <int> mode: -1;
@@ -268,26 +268,13 @@ export component MainWindow inherits Window {
                 }
                 // While stuck, the note about the mode is in the card below.
                 if root.detail != "" || (root.mode-note != "" && !root.urgent): Label { text: root.mode-note != "" && (root.detail == "" || root.cpu-rpm >= 0) ? root.mode-note : root.detail; color: Theme.muted; overflow: elide; }
-            }
-            // The note about the mode needs the room.
-            if root.memory-use != "" && root.mode-note == "" && root.detail == "" && !root.urgent: VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    height: 36px;
-                    border-radius: 18px;
-                    background: Theme.card;
-                    HorizontalLayout {
-                        padding-left: 16px; padding-right: 16px;
-                        spacing: 6px;
-                        Label { text: Lang.t("Memory", "Memória", "Memoria"); color: Theme.muted; vertical-alignment: center; }
-                        Label { text: root.memory-use; vertical-alignment: center; }
-                    }
-                }
+                if root.memory-use != "" && root.mode-note == "" && root.detail == "" && !root.urgent: Label { text: Lang.t("Memory ", "Memória ", "Memoria ") + root.memory-use; color: Theme.muted; overflow: elide; }
             }
             if root.modes-available: VerticalLayout {
                 alignment: center;
                 Choice {
-                    options: [Lang.t("Balanced", "Equilibrado", "Equilibrado"), "G-Mode"];
+                    // In the order of `Mode::ALL`.
+                    options: [Lang.t("Balanced", "Equilibrado", "Equilibrado"), Lang.t("Custom", "Personalizado", "Personalizado"), "G-Mode"];
                     current: root.mode;
                     idle: root.mode < 0;
                     cell: 100px;
@@ -851,7 +838,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                             spacing: 4px;
                             Label { text: Lang.t("Cool the CPU with G-Mode above ", "Esfriar com o G-Mode acima de ", "Enfriar con G-Mode por encima de ") + (root.unit == 1 ? "194 °F" : "90 °C"); font-weight: 600; }
-                            Label { text: Lang.t("Balanced comes back by itself at ", "O Equilibrado volta sozinho em ", "Equilibrado vuelve solo a ") + (root.unit == 1 ? "158 °F." : "70 °C."); color: Theme.muted; }
+                            Label { text: Lang.t("The mode from before comes back by itself at ", "O modo de antes volta sozinho em ", "El modo anterior vuelve solo a ") + (root.unit == 1 ? "158 °F." : "70 °C."); color: Theme.muted; }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -864,7 +851,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
                             spacing: 4px;
                             Label { text: Lang.t("Try to restart a fan that stops", "Tentar religar uma ventoinha que parar", "Intentar reactivar un ventilador que se detenga"); font-weight: 600; }
-                            Label { text: Lang.t("Only in Balanced: sends it again and, if that is not enough, G-Mode comes on and stays.", "Só no Equilibrado: reenvia o modo e, se não bastar, liga o G-Mode, que fica.", "Solo en Equilibrado: reenvía el modo y, si no basta, activa G-Mode, que se queda."); color: Theme.muted; }
+                            Label { text: Lang.t("Turns Custom on and, if that is not enough, G-Mode. It stays until you choose another mode.", "Liga o Personalizado e, se não bastar, o G-Mode. Fica assim até você escolher outro modo.", "Activa Personalizado y, si no basta, G-Mode. Sigue así hasta que elijas otro modo."); color: Theme.muted; }
                         }
                         VerticalLayout {
                             alignment: center;

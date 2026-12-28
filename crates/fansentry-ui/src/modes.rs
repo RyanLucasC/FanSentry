@@ -1,5 +1,5 @@
-//! Balanced or G-Mode, on the home page. The window never commands the laptop: it asks the tray,
-//! and goes on showing what the readings say. A simulation asks its own monitor.
+//! Balanced, Custom or G-Mode, on the home page. The window never commands the laptop:
+//! it asks the tray, and goes on showing what the readings say. A simulation asks its own monitor.
 
 use crate::ui::MainWindow;
 use fansentry_core::mode::{Mode, ModeStatus, SwitchError};
@@ -124,30 +124,30 @@ impl State {
         }
         if self.status.rescued {
             return tr(
-                "FanSentry keeps G-Mode on: a fan had stopped.",
-                "O FanSentry mantém o G-Mode: uma ventoinha tinha parado.",
-                "FanSentry mantiene G-Mode: un ventilador se había detenido.",
+                "A fan had stopped. FanSentry keeps G-Mode on.",
+                "Uma ventoinha parou. O FanSentry mantém o G-Mode.",
+                "Un ventilador se detuvo. FanSentry mantiene G-Mode.",
             )
             .into();
         }
         if self.status.cooling {
             return tr(
-                "G-Mode is cooling the CPU. Balanced comes back after that.",
-                "O G-Mode está esfriando o processador. Depois, o Equilibrado volta.",
-                "G-Mode está enfriando el procesador. Después vuelve Equilibrado.",
+                "G-Mode is cooling the CPU. Then your mode comes back.",
+                "O G-Mode está esfriando a CPU. Depois, seu modo volta.",
+                "G-Mode enfría la CPU. Después vuelve tu modo.",
             )
             .into();
         }
         if self.status.restarted {
             return tr(
-                "A fan had stopped. FanSentry sent Balanced again.",
-                "Uma ventoinha tinha parado. O FanSentry reenviou o Equilibrado.",
-                "Un ventilador se había detenido. FanSentry reenvió Equilibrado.",
+                "A fan had stopped. FanSentry turned Custom on.",
+                "Uma ventoinha parou. O FanSentry ligou o Personalizado.",
+                "Un ventilador se detuvo. FanSentry activó Personalizado.",
             )
             .into();
         }
         match self.profile {
-            // Neither button is lit: say what is on.
+            // No button is lit: say what is on.
             Some(profile) if self.status.available && self.current.is_none() => {
                 trf!(
                     "Profile: {profile}",
@@ -298,6 +298,20 @@ mod tests {
     }
 
     #[test]
+    fn balanced_with_a_boost_lights_custom() {
+        let start = Instant::now();
+        let boosted = Reading {
+            boost: Some(85),
+            ..reading(Profile::Balanced, false)
+        };
+        let mut s = State::default();
+        s.update(READY, &boosted, start);
+        assert_eq!(s.highlighted(), Some(Mode::Custom));
+        assert!(!s.accepts(Mode::Custom, start));
+        assert!(s.accepts(Mode::Balanced, start) && s.accepts(Mode::GMode, start));
+    }
+
+    #[test]
     fn a_tray_busy_for_a_moment_does_not_hide_the_buttons() {
         let start = Instant::now();
         let mut s = State {
@@ -350,7 +364,7 @@ mod tests {
         assert_eq!(s.highlighted(), None);
         assert!(s.note().contains(&Profile::Custom.to_string()));
         assert!(s.accepts(Mode::Balanced, later + SHOW_REFUSAL));
-        // The G key changed only half of it: both choices are open.
+        // The G key changed only half of it: every choice is open.
         s.update(
             READY,
             &reading(Profile::Balanced, true),

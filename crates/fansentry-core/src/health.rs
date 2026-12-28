@@ -66,6 +66,7 @@ impl HealthLog {
         };
         let mode = match m.mode {
             Mode::Balanced => 'B',
+            Mode::Custom => 'C',
             Mode::GMode => 'G',
         };
         let key = (day.to_string(), (mode, m.cpu_use.min(99) / 10));

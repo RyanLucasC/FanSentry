@@ -97,7 +97,7 @@ fn main() -> ExitCode {
         [] => None,
         ["--simulate", name] if Scenario::by_name(name).is_some() => Scenario::by_name(name),
         _ => {
-            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|hot|silent|faulty|other-model|mode-fails]"));
+            message(tr("Usage: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|cool|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|cool|hot|silent|faulty|other-model|mode-fails]", "Uso: fansentry-tray [--lang en|pt|es] [--simulate idle|load|g-mode|stuck|stopped|gpu-stopped|emergency|cool|hot|silent|faulty|other-model|mode-fails]"));
             return ExitCode::from(2);
         }
     };
@@ -194,6 +194,7 @@ fn main() -> ExitCode {
             } else {
                 || false
             },
+            keep: || true,
             hibernate: || true,
         },
         None => Rules {
@@ -201,6 +202,7 @@ fn main() -> ExitCode {
             rescue: load_rescue,
             restart: load_restart,
             cool: load_cool,
+            keep: || true,
             hibernate: || load_hibernate() && hibernate::is_possible(),
         },
     };

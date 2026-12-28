@@ -24,7 +24,7 @@ Options for record:
 
 For both commands:
   --simulate SCENARIO              uses a simulated laptop:
-                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model or mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, cool, hot, silent, faulty, other-model or mode-fails
   --lang en|pt|es                  language (default: the one chosen in the window, or Windows')
 
 These commands only read. They change nothing on the laptop.";
@@ -41,7 +41,7 @@ Opções de record:
 
 Nos dois comandos:
   --simulate CENARIO               usa um notebook simulado:
-                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model ou mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, cool, hot, silent, faulty, other-model ou mode-fails
   --lang en|pt|es                  idioma (padrão: o escolhido na janela, ou o do Windows)
 
 Estes comandos só leem. Eles não mudam nada no notebook.";
@@ -58,7 +58,7 @@ Opciones de record:
 
 En los dos comandos:
   --simulate ESCENARIO             usa un portátil simulado:
-                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, hot, silent, faulty, other-model o mode-fails
+                                   idle, load, g-mode, stuck, stopped, gpu-stopped, emergency, cool, hot, silent, faulty, other-model o mode-fails
   --lang en|pt|es                  idioma (por defecto: el elegido en la ventana, o el de Windows)
 
 Estos comandos solo leen. No cambian nada en el portátil.";

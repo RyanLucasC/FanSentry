@@ -26,7 +26,7 @@
 
 ![Janela do FanSentry com dados simulados](docs/screenshots/window-pt.png)
 
-- **Equilibrado ou G-Mode:** um clique na janela ou no menu perto do relógio. Só no Dell G15 5515.
+- **Equilibrado, Personalizado ou G-Mode:** um clique na janela ou no menu perto do relógio. Só no Dell G15 5515. Veja [qual usar](#qual-modo-usar).
 - **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel. Depois de algumas semanas, ele também diz se o notebook está esquentando mais que antes no mesmo esforço, sinal de que pode precisar de limpeza.
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
@@ -35,9 +35,23 @@
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 
-**O modo só muda quando você escolhe ou quando o notebook precisa de ajuda:** ventoinha parada ou lenta, ou processador quente. Veja [o que ele faz em cada caso](#quando-uma-ventoinha-para-ou-o-processador-esquenta). Dá para desligar isso em Configurações. Cada troca é conferida, e uma falha aparece na tela. A troca funciona no G15 5515 real, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
+**O modo só muda quando você escolhe ou quando o notebook precisa de ajuda:** ventoinha parada ou lenta, ou processador quente. Veja [o que ele faz em cada caso](#quando-uma-ventoinha-para-ou-o-processador-esquenta). Dá para desligar isso em Configurações. Cada troca é conferida, e uma falha aparece na tela. A troca entre Equilibrado e G-Mode funciona no G15 5515 real, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
 
-Os dois modos são do próprio notebook, que continua comandando as ventoinhas mesmo se o FanSentry fechar. O FanSentry nunca define a rotação por conta própria. Não usa internet, não coleta dados e não instala driver.
+O notebook continua comandando as ventoinhas em todos os modos, mesmo se o FanSentry fechar. O FanSentry nunca define uma rotação exata: no Personalizado, ele só soma um reforço à rotação que o notebook escolheu. Não usa internet, não coleta dados e não instala driver.
+
+## Qual modo usar
+
+| Modo | O que faz | Quando usar |
+|---|---|---|
+| **Equilibrado** | O perfil do próprio notebook, sem alteração. Pode parar as duas ventoinhas enquanto a placa de vídeo está fria | Você quer silêncio e não se importa que as ventoinhas parem |
+| **Personalizado** | O Equilibrado com um reforço, para as ventoinhas nunca pararem: cerca de 3.800 RPM, e cerca de 4.200 com o notebook quente | Você quer as ventoinhas sempre girando, sem o barulho do G-Mode |
+| **G-Mode** | A refrigeração mais forte do notebook, cerca de 5.000 RPM | Jogos e uso pesado |
+
+"Quente" é o processador a 80 °C ou mais, ou a placa de vídeo a 68 °C ou mais, por 10 segundos. O reforço diminui depois de 30 segundos com o processador a 70 °C ou menos e a placa de vídeo a 65 °C ou menos.
+
+- **O que foi testado:** o reforço foi medido no G15 5515 real com a placa de vídeo entre 44 e 54 °C, e as ventoinhas não pararam. **O Personalizado ainda não foi testado em jogo nem em uso pesado.**
+- **Se o FanSentry fechar,** o notebook mantém o último reforço, mas nada o aumenta quando o notebook esquenta. Para voltar ao comportamento original, escolha Equilibrado antes de fechar.
+- **Não é o perfil Personalizado do Alienware Command Center,** que o FanSentry nunca seleciona.
 
 ## Instalar
 
@@ -72,7 +86,7 @@ Para remover:
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Remove
 ```
 
-Se o G-Mode estiver ligado, escolha antes o Equilibrado: o notebook fica no último modo usado.
+Se o G-Mode ou o Personalizado estiver ligado, escolha antes o Equilibrado: o notebook fica no último modo usado.
 
 O histórico fica em `%LOCALAPPDATA%\FanSentry`. Apague essa pasta se não quiser guardá-lo.
 
@@ -82,21 +96,22 @@ No G15 5515, o FanSentry age sozinho nestes casos. Tudo isso vem ligado de fábr
 
 | O que acontece | O que o FanSentry faz | Já visto no notebook real? |
 |---|---|---|
-| Qualquer ventoinha fica em 0 RPM por 6 segundos no Equilibrado, mesmo com o processador frio | Reenvia o Equilibrado. Se não bastar, liga o G-Mode e o deixa ligado | Sim. O G-Mode fez as ventoinhas voltarem nas 3 vezes. Reenviar o Equilibrado não ajudou |
-| Processador a 85 °C ou mais, com a ventoinha dele abaixo de 3.000 RPM por 20 segundos | Mostra um aviso e liga o G-Mode. Volta ao Equilibrado depois de 30 segundos a 70 °C ou menos | Sim, inclusive a volta |
-| Processador acima de 90 °C por 10 segundos no Equilibrado | Liga o G-Mode e volta da mesma forma | Só em simulação |
+| Qualquer ventoinha fica em 0 RPM por 6 segundos no Equilibrado, mesmo com o processador frio | Liga o Personalizado e o deixa ligado. Se a ventoinha continuar em 0 RPM uns 10 segundos depois, liga o G-Mode e o deixa ligado | Em parte. O G-Mode fez as ventoinhas voltarem nas 3 vezes. O Personalizado com uma ventoinha já parada não foi testado |
+| Processador a 85 °C ou mais, com a ventoinha dele abaixo de 3.000 RPM por 20 segundos | Mostra um aviso e liga o G-Mode. Volta ao modo anterior depois de 30 segundos a 70 °C ou menos | Sim, inclusive a volta ao Equilibrado. A volta ao Personalizado, só em simulação |
+| Processador acima de 90 °C por 10 segundos no Equilibrado ou no Personalizado | Liga o G-Mode e volta da mesma forma | Só em simulação |
 | Uma ventoinha em 0 RPM por 45 segundos com o notebook a 75 °C ou mais, ou o processador a 98 °C ou mais por 10 segundos | Abre a janela, conta 60 segundos e **hiberna o notebook**, o que guarda tudo o que está aberto. Dá para cancelar, e a contagem para sozinha se o problema passar | Só em simulação |
 
-O FanSentry nunca desliga um G-Mode que você escolheu. Se você fechá-lo enquanto ele ajuda, o G-Mode continua ligado.
+O FanSentry nunca desliga um G-Mode que você escolheu. Se você fechá-lo enquanto ele ajuda, o modo que ele ligou continua ligado. Com o Alienware Command Center em execução, o FanSentry não troca o modo.
 
 **Ele não substitui a proteção de calor do notebook.** Se o aviso não sumir, salve o trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.
 
 <details>
 <summary>Mais sobre as ventoinhas e o aviso</summary>
 
-- **Ventoinhas que param:** no notebook do mantenedor, isso aconteceu no Equilibrado, depois de ligar. [Outros donos relatam](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) ventoinhas que só voltam depois de ligar e desligar o G-Mode. Em 4 horas e meia com o Alienware Command Center no perfil Personalizado elas não pararam. Se ele funciona para você, continue com ele.
+- **Ventoinhas que param:** no notebook do mantenedor, isso acontece no Equilibrado enquanto a placa de vídeo está fria. Ao sair do G-Mode, as duas pararam em 4 de 4 vezes com ela entre 41 e 45 °C, uns 24 segundos depois, mesmo com o processador quente. Com 49 °C ou mais, continuaram girando em 30 de 30. Depois de paradas, só voltaram sozinhas com a placa de vídeo perto de 64 °C. [Outros donos relatam](https://www.dell.com/community/en/conversations/inspiron/dell-g15-5515-firmware-issues/6790fae60f992710fc06fedf) ventoinhas que só voltam depois de ligar e desligar o G-Mode. Em 4 horas e meia com o Alienware Command Center no perfil Personalizado dele elas não pararam. Se ele funciona para você, continue com ele.
 - **Ventoinha lenta:** apareceu em uso pesado, quando o Equilibrado levou até 3 minutos para acelerar a ventoinha. Com o G-Mode, levou uns 10 segundos.
 - **Ventoinha da placa de vídeo:** só gera aviso quando para. Ninguém mediu ainda a partir de que rotação ela está lenta demais.
+- **O reforço definido por outro programa** fica como está até o modo mudar.
 - **Se você voltar ao Equilibrado com o processador ainda quente,** o FanSentry espera esfriar até 80 °C antes de agir de novo por causa do calor.
 - **Outros modelos só recebem o aviso.** Neles, o limite é 40% da rotação máxima informada pelo notebook, ou 1.000 RPM nos perfis silenciosos. Isso evita alarme falso, mas pode deixar passar uma ventoinha travada em rotação mais alta.
 - **Ventoinha parada a 75 °C ou mais** também gera o aviso, depois de 10 segundos.
@@ -178,7 +193,7 @@ As proteções, os limites conhecidos e as fontes estão, em inglês, em [docs/S
 
 ## Próximas etapas
 
-Testar no notebook os efeitos de luz do teclado. Depois, a curva de ventoinha. Os detalhes estão no [plano, em inglês](PLAN.md).
+Testar o Personalizado em um jogo e os efeitos de luz do teclado no notebook. Depois, a curva de ventoinha. Os detalhes estão no [plano, em inglês](PLAN.md).
 
 ## Licença
 
