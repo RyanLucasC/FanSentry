@@ -157,7 +157,7 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 
 - [x] Balanced and G-Mode, checking the result after each switch. G-Mode also checks that the CPU fan reaches 4,000 RPM within 20 s
 - [x] Measure the boost on the laptop, with the maintainer watching (2026-12-28, table below)
-- [ ] Custom mode: the firmware's Balanced with a boost of 85, or 102 while the laptop is warm (CPU at 80 °C or more, or graphics card at 68 °C or more, for 10 s), and 85 again after 30 s with the CPU at 70 °C or less and the graphics card at 65 °C or less (passes in the simulator)
+- [x] Custom mode: the firmware's Balanced with a boost of 85, or 102 while the laptop is warm (CPU at 80 °C or more, or graphics card at 68 °C or more, for 10 s), and 85 again after 30 s with the CPU at 70 °C or less and the graphics card at 65 °C or less (seen on the laptop on 2026-12-28, raised by the CPU; the graphics card limit only passes in the simulator)
 - [ ] Custom in a game and under heavy load, on the laptop. To find out: whether the firmware adds its own speed to the boost when warm
 - [ ] The boost after sleep and after a restart, on the laptop. While FanSentry runs in Custom, it sets the boost again if it is gone (passes in the simulator)
 - [ ] A failure shows in the window, in the tray menu and in a notification
@@ -212,7 +212,7 @@ They stop about 24 s after the switch, even if the CPU is warm, and came back by
 
 No fan stopped with a boost, with the graphics card between 44 and 54 °C. The boost works the same over Balanced, so the app never needs profile `0x00`. The 85 of Custom was chosen between 77 and 102 for about 3,500 RPM.
 
-**Custom in the app (2026-12-28):** the first time on the laptop, from G-Mode with the graphics card at 48 °C, the fans slowed down in about 20 s and held 3,800 / 3,600 RPM, 300 more than expected. No stop in the first minutes. The 102 of a warm laptop, set by the app, was not seen yet.
+**Custom in the app (2026-12-28):** the first time on the laptop, from G-Mode with the graphics card at 48 °C, the fans slowed down in about 20 s and held 3,800 / 3,600 RPM, 300 more than expected. No stop in 35 minutes. While the CPU was busy with a build and at 85 to 89 °C, the app raised the boost to 102 by itself (4,200 / 3,900 RPM), and brought 85 back about 30 s after the CPU cooled down.
 
 Not tested:
 - Custom in a game or under heavy load.
