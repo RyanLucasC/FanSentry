@@ -132,13 +132,14 @@ impl Series {
         Some((x, chart_y(c), note))
     }
 
-    /// Last speed of each 30-second slice.
+    /// Last speed of each 30-second slice. A change of mode hides a few readings, not the slice.
     pub fn bars(&self) -> Vec<Option<u16>> {
         let now = self.now();
         let mut c = vec![None; BARS];
         for (t, _, rpm) in &self.items {
             let i = (self.position(*t, now).max(0.0) * BARS as f32) as usize;
-            c[i.min(BARS - 1)] = *rpm;
+            let bar = &mut c[i.min(BARS - 1)];
+            *bar = rpm.or(*bar);
         }
         c
     }
@@ -170,11 +171,14 @@ mod tests {
             (s(300), reading(70, 2_600)),
             (s(298), Reading::default()),
             (s(296), reading(70, 2_600)),
+            (s(200), reading(70, 2_600)),
+            (s(199), Reading::default()),
         ]);
-        assert_eq!(series.line().matches('M').count(), 3);
+        assert_eq!(series.line().matches('M').count(), 4);
         assert_eq!(series.line().matches('L').count(), 1);
         let c = series.bars();
         assert_eq!((c[0], c[5]), (Some(5_200), None));
+        assert_eq!(c[13], Some(2_600));
         assert_eq!(
             (bar_height(5_200, SPEED_TOP), bar_height(0, SPEED_TOP)),
             (1.0, 0.02)
