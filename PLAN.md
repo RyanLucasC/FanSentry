@@ -159,7 +159,8 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 - [x] Measure the boost on the laptop, with the maintainer watching (2026-12-28, table below)
 - [x] Custom mode: the firmware's Balanced with a boost of 85, or 102 while the laptop is warm (CPU at 80 °C or more, or graphics card at 68 °C or more, for 10 s), and 85 again after 30 s with the CPU at 70 °C or less and the graphics card at 65 °C or less (seen on the laptop on 2026-12-28, raised by the CPU; the graphics card limit only passes in the simulator)
 - [ ] Custom in a game and under heavy load, on the laptop. To find out: whether the firmware adds its own speed to the boost when warm
-- [ ] The boost after sleep and after a restart, on the laptop. While FanSentry runs in Custom, it sets the boost again if it is gone (passes in the simulator)
+- [ ] Start in Custom: an option, off by default. When the tray opens up to 5 minutes after the sign-in, Custom comes on at the first reading, over Balanced or G-Mode, once. Not after a crash, nor when FanSentry is opened later (passes in the simulator)
+- [ ] The boost after sleep, on the laptop. While FanSentry runs in Custom, it sets the boost again if it is gone (passes in the simulator)
 - [ ] A failure shows in the window, in the tray menu and in a notification
 - [ ] No command while AWCC is open. It still matters to other users, although this laptop no longer has AWCC
 - [ ] Option to turn G-Mode on if a fan stays slow, on by default since 2026-12-24, back to the previous mode when the CPU cools down (on the laptop on 2026-12-25 the fan sped up all three times; going back to Custom only passes in the simulator)
@@ -217,8 +218,9 @@ No fan stopped with a boost, with the graphics card between 44 and 54 °C. The b
 Not tested:
 - Custom in a game or under heavy load.
 - Whether the firmware adds its own speed to the boost on a warm laptop. That is why FanSentry raises the boost itself.
-- Whether a boost starts a fan that had already stopped. If it does not, G-Mode comes on about 10 s later.
-- Whether the boost survives sleep or a restart.
+- Whether the boost survives sleep.
+
+**Turned on with Fast Startup (2026-12-28, 18:22):** the boost was gone and both fans were at 0 RPM in Balanced, with the graphics card at 39 °C. After 6 s FanSentry turned Custom on, and both fans were at 2,600 RPM within 6 s and at 3,500 / 3,300 RPM after 15 s. So a boost starts a stopped fan, and does not survive turning the laptop off. The maintainer then asked for Custom to come on by itself at every start.
 
 **Help for a stopped fan:** the maintainer asked for the program to get the fans going by itself, with G-Mode only as the second option. The first option was sending Balanced again, which never helped. Since 0.6.0 it is Custom. If the fan stops again within 10 minutes, G-Mode comes at once, and after 4 tries there is only one every 10 minutes.
 

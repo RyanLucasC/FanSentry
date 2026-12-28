@@ -441,6 +441,7 @@ const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
 const RESCUE: PCWSTR = w!("GModeIfStuck");
 const RESTART: PCWSTR = w!("RestartStoppedFan");
 const COOL: PCWSTR = w!("GModeAboveHeat");
+const START_CUSTOM: PCWSTR = w!("StartInCustom");
 const HIBERNATE: PCWSTR = w!("HibernateInEmergency");
 const LIGHT: PCWSTR = w!("Light");
 const LIGHT_CONTROL: PCWSTR = w!("LightControl");
@@ -539,6 +540,16 @@ pub fn load_cool() -> bool {
 
 pub fn save_cool(on: bool) {
     save_text(COOL, if on { "on" } else { "off" });
+}
+
+/// Go to Custom when the laptop is turned on? Off without a choice: until then the laptop starts in the
+/// mode the firmware wants.
+pub fn load_start_custom() -> bool {
+    read_text(HKEY_CURRENT_USER, SETTINGS, START_CUSTOM).as_deref() == Some("on")
+}
+
+pub fn save_start_custom(on: bool) {
+    save_text(START_CUSTOM, if on { "on" } else { "off" });
 }
 
 /// Hibernate when a fan stays stopped or the CPU gets close to 100 degrees? On without a choice: it

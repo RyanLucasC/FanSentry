@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
-use windows::core::{Interface, Result, BSTR};
+use windows::core::{Interface, Result, BSTR, PWSTR};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDispatch, IServiceProvider,
     CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT, COINIT_APARTMENTTHREADED,
     COINIT_MULTITHREADED,
+};
+use windows::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfo, WTSINFOW, WTS_CURRENT_SESSION,
 };
 use windows::Win32::System::TaskScheduler::{
     ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
@@ -29,6 +32,8 @@ const TASK: &str = "FanSentry";
 const RELEASES: &str = "https://github.com/RyanLucasC/FanSentry/releases/latest";
 /// Windows answers in milliseconds. A stuck service must not freeze the window.
 const LIMIT: Duration = Duration::from_secs(3);
+/// The task waits 10 s, and a busy laptop takes longer to open everything.
+const JUST_NOW: Duration = Duration::from_secs(300);
 
 /// Current state, for the Settings screen.
 pub fn state() -> Startup {
@@ -47,6 +52,32 @@ pub fn state() -> Startup {
         Some(false) => Startup::Off,
         None => Startup::Unavailable,
     }
+}
+
+/// Did the user sign in a moment ago? Also true after Fast Startup, which signs in again, and false
+/// after sleep and for a program opened later.
+pub fn just_signed_in() -> bool {
+    let mut data = PWSTR::null();
+    let mut size = 0;
+    // SAFETY: Windows allocates `data` and states its size, checked before reading. The structure is
+    // copied out before being freed.
+    unsafe {
+        let session = WTS_CURRENT_SESSION;
+        if WTSQuerySessionInformationW(None, session, WTSSessionInfo, &mut data, &mut size).is_err()
+        {
+            return false;
+        }
+        let info = (size as usize >= size_of::<WTSINFOW>())
+            .then(|| data.0.cast::<WTSINFOW>().read_unaligned());
+        WTSFreeMemory(data.0.cast());
+        info.is_some_and(|i| is_recent(i.LogonTime, i.CurrentTime))
+    }
+}
+
+/// Both in units of 100 ns. Zero is a time Windows does not know.
+fn is_recent(signed_in: i64, now: i64) -> bool {
+    let limit = (JUST_NOW.as_nanos() / 100) as i64;
+    signed_in > 0 && (0..=limit).contains(&(now - signed_in))
 }
 
 /// Turns it on or off. Returns whether Windows accepted.
@@ -212,6 +243,16 @@ pub fn open_releases() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_recent_sign_in_counts() {
+        const SECOND: i64 = 10_000_000;
+        let now = 134_000_000_000_000_000;
+        assert!(is_recent(now, now) && is_recent(now - 300 * SECOND, now));
+        assert!(!is_recent(now - 301 * SECOND, now));
+        // Unknown, or a clock that was set back.
+        assert!(!is_recent(0, now) && !is_recent(now + SECOND, now));
+    }
 
     /// Windows itself checks the text, without creating anything.
     #[test]

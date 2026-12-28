@@ -72,7 +72,7 @@ O FanSentry não substitui a proteção de calor do notebook. Se ele esquentar d
 
 3. Aceite o pedido de administrador. O programa não tem assinatura digital, então o Windows pode mostrar "Editor desconhecido".
 
-O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows, mas você pode ligar isso em Configurações.
+O instalador copia o programa para `C:\Program Files\FanSentry`, cria o atalho no menu Iniciar e abre a bandeja. O FanSentry não inicia sozinho com o Windows, mas você pode ligar isso em Configurações. No G15 5515, a opção **Começar no Personalizado** liga o Personalizado sempre que você liga o notebook. Ela vem desligada.
 
 Para conferir se o download saiu mesmo deste repositório, use o [GitHub CLI](https://cli.github.com) com o nome do arquivo que você baixou:
 
@@ -96,7 +96,7 @@ No G15 5515, o FanSentry age sozinho nestes casos. Tudo isso vem ligado de fábr
 
 | O que acontece | O que o FanSentry faz | Já visto no notebook real? |
 |---|---|---|
-| Qualquer ventoinha fica em 0 RPM por 6 segundos no Equilibrado, mesmo com o processador frio | Liga o Personalizado e o deixa ligado. Se a ventoinha continuar em 0 RPM uns 10 segundos depois, liga o G-Mode e o deixa ligado | Em parte. O G-Mode fez as ventoinhas voltarem nas 3 vezes. O Personalizado com uma ventoinha já parada não foi testado |
+| Qualquer ventoinha fica em 0 RPM por 6 segundos no Equilibrado, mesmo com o processador frio | Liga o Personalizado e o deixa ligado. Se a ventoinha continuar em 0 RPM uns 10 segundos depois, liga o G-Mode e o deixa ligado | Em parte. O G-Mode fez as ventoinhas voltarem nas 3 vezes. O Personalizado fez as duas voltarem na única vez em que foi preciso |
 | Processador a 85 °C ou mais, com a ventoinha dele abaixo de 3.000 RPM por 20 segundos | Mostra um aviso e liga o G-Mode. Volta ao modo anterior depois de 30 segundos a 70 °C ou menos | Sim, inclusive a volta ao Equilibrado. A volta ao Personalizado, só em simulação |
 | Processador acima de 90 °C por 10 segundos no Equilibrado ou no Personalizado | Liga o G-Mode e volta da mesma forma | Só em simulação |
 | Uma ventoinha em 0 RPM por 45 segundos com o notebook a 75 °C ou mais, ou o processador a 98 °C ou mais por 10 segundos | Abre a janela, conta 60 segundos e **hiberna o notebook**, o que guarda tudo o que está aberto. Dá para cancelar, e a contagem para sozinha se o problema passar | Só em simulação |

@@ -15,6 +15,7 @@ const NO_RULES: Rules = Rules {
     restart: || false,
     cool: || false,
     keep: || true,
+    start: || false,
     hibernate: || false,
 };
 
@@ -443,6 +444,27 @@ fn custom_gets_time_to_start_a_stopped_fan() {
     let began = std::time::Instant::now();
     wait_for(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
     assert!(began.elapsed() >= Duration::from_secs(10));
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// What happened on the laptop on 2026-12-28: both fans at 0 RPM right after it was turned on.
+#[test]
+fn a_laptop_just_turned_on_goes_to_custom_at_the_first_reading() {
+    let rules = Rules {
+        start: || true,
+        ..RESTART
+    };
+    let (controls, snapshots, t) = start_with(stopped(None), Vec::new(), rules);
+    let first = snapshots.recv_timeout(DEADLINE).unwrap();
+    assert_eq!(first.modes.switching, Some(Mode::Custom));
+    let (sent, r) = sent_until(&snapshots, |r| r.reading.cpu_rpm > Some(0));
+    assert_eq!(Mode::shown_by(&r.reading), Some(Mode::Custom));
+    assert!(sent.len() <= 1, "{sent:?}");
+    // The person has the last word.
+    controls.send(Control::Switch(Mode::GMode)).unwrap();
+    let r = wait_for(&snapshots, |r| r.reading.cpu_rpm >= Some(5_000));
+    assert_eq!(r.modes.switching, None);
     drop(controls);
     t.join().unwrap();
 }

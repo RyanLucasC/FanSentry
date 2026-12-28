@@ -23,10 +23,11 @@ use fansentry_ui::{LightStatus, ModeLink};
 use fansentry_wmi::{
     harden_process, health_path, history_path, load_cool, load_heat_limit, load_hibernate,
     load_language, load_light, load_light_battery, load_light_control, load_light_status,
-    load_light_themes, load_rescue, load_restart, load_theme, load_tray_number, load_unit,
-    local_timestamp, model, name_in_use, save_cool, save_heat_limit, save_hibernate, save_language,
-    save_light, save_light_battery, save_light_control, save_light_themes, save_rescue,
-    save_restart, save_theme, save_tray_number, save_unit, Laptop, TRAY_NAME,
+    load_light_themes, load_rescue, load_restart, load_start_custom, load_theme, load_tray_number,
+    load_unit, local_timestamp, model, name_in_use, save_cool, save_heat_limit, save_hibernate,
+    save_language, save_light, save_light_battery, save_light_control, save_light_themes,
+    save_rescue, save_restart, save_start_custom, save_theme, save_tray_number, save_unit, Laptop,
+    TRAY_NAME,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -195,6 +196,7 @@ fn main() -> ExitCode {
                 || false
             },
             keep: || true,
+            start: || false,
             hibernate: || true,
         },
         None => Rules {
@@ -203,6 +205,12 @@ fn main() -> ExitCode {
             restart: load_restart,
             cool: load_cool,
             keep: || true,
+            // Reopened after a crash, the laptop was not just turned on.
+            start: if watched {
+                || false
+            } else {
+                || load_start_custom() && startup::just_signed_in()
+            },
             hibernate: || load_hibernate() && hibernate::is_possible(),
         },
     };
@@ -262,6 +270,7 @@ fn open_window(
         save_rescue: if simulated { |_| () } else { save_rescue },
         save_restart: if simulated { |_| () } else { save_restart },
         save_cool: if simulated { |_| () } else { save_cool },
+        save_start_custom: if simulated { |_| () } else { save_start_custom },
         save_hibernate: if simulated { |_| () } else { save_hibernate },
         mark_cleaned: if simulated {
             || ()
@@ -280,6 +289,7 @@ fn open_window(
         rescue: load_rescue(),
         restart: load_restart(),
         cool: load_cool(),
+        start_custom: load_start_custom(),
         hibernate: hibernate::is_possible().then(load_hibernate),
         compact,
     };

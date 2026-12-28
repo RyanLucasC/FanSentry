@@ -85,6 +85,9 @@ export component MainWindow inherits Window {
     callback restart-clicked();
     in property <bool> cool;
     callback cool-clicked();
+    // Custom comes on when the laptop is turned on.
+    in property <bool> start-custom;
+    callback start-custom-clicked();
     in property <bool> can-hibernate;
     in property <bool> hibernate;
     callback hibernate-clicked();
@@ -802,6 +805,19 @@ export component MainWindow inherits Window {
                         if root.startup != 0: VerticalLayout {
                             alignment: center;
                             Toggle { label: Lang.t("Open with Windows", "Abrir junto com o Windows", "Abrir con Windows"); on: root.startup == 2; reachable: root.page == Page.settings; toggled => { root.startup-clicked(root.startup != 2); } }
+                        }
+                    }
+                    if root.modes-available && root.startup == 2: HorizontalLayout {
+                        spacing: 20px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: Lang.t("Start in Custom", "Começar no Personalizado", "Empezar en Personalizado"); font-weight: 600; }
+                            Label { text: Lang.t("Custom comes on by itself when you turn the laptop on.", "O Personalizado entra sozinho quando você liga o notebook.", "Personalizado se activa solo al encender el portátil."); color: Theme.muted; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Toggle { label: Lang.t("Start in Custom", "Começar no Personalizado", "Empezar en Personalizado"); on: root.start-custom; reachable: root.page == Page.settings; toggled => { root.start-custom-clicked(); } }
                         }
                     }
                 }

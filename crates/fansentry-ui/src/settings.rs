@@ -22,6 +22,7 @@ pub struct Actions {
     pub save_rescue: fn(bool),
     pub save_restart: fn(bool),
     pub save_cool: fn(bool),
+    pub save_start_custom: fn(bool),
     pub save_hibernate: fn(bool),
     /// The person cleaned the fans.
     pub mark_cleaned: fn(),
@@ -38,6 +39,8 @@ pub struct Saved {
     pub restart: bool,
     /// Cool a hot CPU with G-Mode?
     pub cool: bool,
+    /// Go to Custom when the laptop is turned on?
+    pub start_custom: bool,
     /// Hibernate in an emergency? `None` when Windows cannot hibernate.
     pub hibernate: Option<bool>,
     /// Starts as the compact window, for a game.
@@ -74,6 +77,7 @@ pub fn connect(
     window.set_rescue(saved.rescue);
     window.set_restart(saved.restart);
     window.set_cool(saved.cool);
+    window.set_start_custom(saved.start_custom);
     window.set_can_hibernate(saved.hibernate.is_some());
     window.set_hibernate(saved.hibernate.unwrap_or_default());
     window.set_startup(startup as i32);
@@ -168,6 +172,16 @@ pub fn connect(
                 let on = !window.get_cool();
                 (actions.save_cool)(on);
                 window.set_cool(on);
+            }
+        }
+    });
+    window.on_start_custom_clicked({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                let on = !window.get_start_custom();
+                (actions.save_start_custom)(on);
+                window.set_start_custom(on);
             }
         }
     });

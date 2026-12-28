@@ -72,7 +72,7 @@ FanSentry does not replace the laptop's own heat protection. If it gets too hot,
 
 3. Accept the administrator prompt. The program is not digitally signed, so Windows may show "Unknown publisher".
 
-The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself, but you can turn that on in Settings.
+The installer copies the program to `C:\Program Files\FanSentry`, creates a Start menu shortcut and opens the tray. FanSentry does not start with Windows by itself, but you can turn that on in Settings. On the G15 5515, **Start in Custom** then turns Custom on whenever you turn the laptop on. It is off until you choose it.
 
 To check that the download really came from this repository, use the [GitHub CLI](https://cli.github.com) with the name of the file you downloaded:
 
@@ -96,7 +96,7 @@ On the G15 5515, FanSentry acts by itself in these cases. All of this is on by d
 
 | What happens | What FanSentry does | Seen on the real laptop? |
 |---|---|---|
-| Either fan stays at 0 RPM for 6 seconds in Balanced, even with a cool CPU | Turns Custom on and leaves it on. If the fan is still at 0 RPM about 10 seconds later, turns G-Mode on and leaves it on | In part. G-Mode got the fans going all 3 times. Custom with a fan that had already stopped was not tested |
+| Either fan stays at 0 RPM for 6 seconds in Balanced, even with a cool CPU | Turns Custom on and leaves it on. If the fan is still at 0 RPM about 10 seconds later, turns G-Mode on and leaves it on | In part. G-Mode got the fans going all 3 times. Custom got both fans going the one time it was needed |
 | CPU at 85 °C or more with its fan below 3,000 RPM for 20 seconds | Shows an alert and turns G-Mode on. Goes back to the previous mode after 30 seconds at 70 °C or less | Yes, including the return to Balanced. The return to Custom, only in simulation |
 | CPU above 90 °C for 10 seconds in Balanced or Custom | Turns G-Mode on, and goes back in the same way | Only in simulation |
 | A fan at 0 RPM for 45 seconds with the laptop at 75 °C or more, or the CPU at 98 °C or more for 10 seconds | Opens the window, counts 60 seconds and **hibernates the laptop**, which keeps what is open. You can cancel, and it stops by itself if the problem ends | Only in simulation |

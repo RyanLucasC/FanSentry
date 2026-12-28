@@ -1,6 +1,11 @@
 Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 5515 it can also switch between Balanced, Custom and G-Mode, when you choose to or when a fan or the heat needs it. On other models it only reads. In English, Brazilian Portuguese and Spanish.
 
-**New in 0.6.0**, all on the G15 5515 only:
+**New in 0.6.1**, on the G15 5515 only:
+
+- **Start in Custom**, a new option in Settings, below Open with Windows. Custom then comes on by itself when you turn the laptop on. It is off until you choose it.
+- **Custom starts a stopped fan:** seen on the maintainer's laptop, right after turning it on, with both fans at 0 RPM.
+
+**Added in 0.6.0**, all on the G15 5515 only:
 
 - **Custom, a third mode**, next to Balanced and G-Mode, in the window and in the tray menu. It is the laptop's Balanced plus a boost, so the fans never stop: about 3,800 RPM, and about 4,200 while the laptop is warm. It is not the Custom profile of Alienware Command Center.
 - **Why:** on the maintainer's laptop, Balanced stops both fans while the graphics card is cool.
@@ -12,8 +17,7 @@ Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 55
 **What was not tested:**
 
 - Custom in a game or under heavy load, and whether the laptop adds its own speed to the boost when it is warm. FanSentry raises the boost itself for that reason.
-- Whether the boost starts a fan that had already stopped. If it does not, G-Mode comes on about 10 seconds later.
-- Whether the boost survives sleep or a restart. While FanSentry is running, it sets the boost again.
+- Whether the boost survives sleep. It is lost when the laptop is turned off. While FanSentry is running, it sets the boost again.
 
 **Good to know:** closing FanSentry in Custom does not remove the boost, and nothing raises it while FanSentry is closed. Choose Balanced first to get the original behavior.
 
@@ -49,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 The executable is not digitally signed, so Windows may show "Unknown publisher". To check that the file came from this repository:
 
 ```powershell
-gh attestation verify FanSentry-0.6.0-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.6.1-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#install).

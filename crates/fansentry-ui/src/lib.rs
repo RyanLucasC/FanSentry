@@ -164,6 +164,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         cool: || false,
         // In a simulation there is no tray.
         keep: if simulated { || true } else { || false },
+        start: || false,
         // A simulation shows the countdown, and nobody acts at the end of it.
         hibernate: if simulated { || true } else { || false },
     };

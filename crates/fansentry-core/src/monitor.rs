@@ -182,6 +182,8 @@ pub struct Rules {
     /// Keep the boost of Custom right, by itself? Only for the one program that sends commands: the
     /// window of a real laptop also reads it, and must never send anything.
     pub keep: fn() -> bool,
+    /// Was the laptop just turned on, by a person who wants it to start in Custom?
+    pub start: fn() -> bool,
     /// Hibernate if nothing else works? The monitor only counts: whoever gets the snapshot acts.
     pub hibernate: fn() -> bool,
 }
@@ -196,6 +198,8 @@ enum Reason {
     Heat,
     /// The boost of Custom went away by itself, as sleeping may do.
     Lost,
+    /// The laptop was just turned on.
+    Start,
 }
 
 /// The switches of this run and what is still to be checked about them.
@@ -218,6 +222,8 @@ struct Switcher {
     heat_tried: bool,
     /// No switch for the heat before this.
     heat_from: Duration,
+    /// The mode for a laptop just turned on was already decided.
+    started: bool,
     /// Custom is the mode to go back to, until someone chooses another one.
     custom: bool,
     /// In Custom: since when the laptop is warm, or is not any more.
@@ -296,6 +302,9 @@ impl Switcher {
         if let Some(change) = self.heat(now, reading, rules) {
             return Some(change);
         }
+        if self.starts_in_custom(reading, rules) {
+            return Some((Mode::Custom, Reason::Start));
+        }
         if (state.is_alert() || halted)
             && self.status.available
             && reading.fan_stopped()
@@ -361,6 +370,23 @@ impl Switcher {
         // A slow fan: the mode of before comes back once the CPU cools down.
         self.heat_tried = true;
         Some((Mode::GMode, Reason::Heat))
+    }
+
+    /// Only once, and only over a mode that nobody chose in this run.
+    fn starts_in_custom(&mut self, reading: &Reading, rules: Rules) -> bool {
+        if self.started || !self.status.available || reading.profile.is_none() {
+            return false;
+        }
+        let from = Mode::shown_by(reading);
+        // G-Mode that came on for a stopped fan or for the heat is still needed.
+        let helping = self.status.rescued || self.status.cooling;
+        if from.is_none() || from == Some(Mode::Custom) || helping || !(rules.start)() {
+            self.started = true;
+            return false;
+        }
+        // Still waits for the other program to close, until `start` says it is too late.
+        self.started = !(rules.conflict)();
+        self.started
     }
 
     /// The boost Custom needs now, when the laptop has another one.
@@ -477,6 +503,7 @@ impl Switcher {
             (self.heat_tried, self.heat_from) = (false, now + HEAT_RETRY);
         }
         if why == Reason::Person {
+            self.started = true;
             // A new choice: a fan that stops again gets all the help from the start.
             (self.restarts, self.zero_since) = (0, [None; 2]);
         }
@@ -485,7 +512,9 @@ impl Switcher {
             Err(SwitchError::Conflict | SwitchError::NotAvailable)
         );
         // Half of a choice of the person, stopped by a failure or by the sleep, is finished later.
-        if mode == Mode::Custom && (result.is_ok() || (why == Reason::Person && commanded)) {
+        if mode == Mode::Custom
+            && (result.is_ok() || (matches!(why, Reason::Person | Reason::Start) && commanded))
+        {
             self.custom = true;
         } else if why == Reason::Person && mode == Mode::Balanced {
             self.custom = false;
@@ -746,6 +775,7 @@ mod tests {
         restart: || true,
         cool: || false,
         keep: || true,
+        start: || false,
         hibernate: || false,
     };
     const COOL: Rules = Rules {
@@ -1111,6 +1141,43 @@ mod tests {
         let cool = at(65, 5_000, Profile::GMode);
         let off = (50, Mode::Custom, Reason::Heat);
         assert_eq!(asked(&mut s, 20..51, &cool, COOL), [off]);
+    }
+
+    #[test]
+    fn a_laptop_just_turned_on_starts_in_custom_once() {
+        let start = Rules {
+            start: || true,
+            ..RULES
+        };
+        let custom = [(0, Mode::Custom, Reason::Start)];
+        let balanced = boosted(60, Some(50), 0);
+        let g_mode = at(60, 5_000, Profile::GMode);
+        for reading in [&balanced, &g_mode] {
+            assert_eq!(asked(&mut switcher(), 0..60, reading, start), custom);
+            assert_eq!(asked(&mut switcher(), 0..60, reading, RULES), []);
+        }
+        // Another profile was chosen in another program, and Custom needs nothing.
+        for reading in [
+            &at(60, 2_500, Profile::Quiet),
+            &boosted(60, Some(50), QUIET_BOOST),
+        ] {
+            assert_eq!(asked(&mut switcher(), 0..60, reading, start), []);
+        }
+        // Not with Command Center open, and not on a laptop that was never tested.
+        let busy = Rules {
+            conflict: || true,
+            ..start
+        };
+        let mut s = switcher();
+        assert_eq!(asked(&mut s, 0..60, &balanced, busy), []);
+        let closed = asked(&mut s, 60..90, &balanced, start);
+        assert_eq!(closed, [(60, Mode::Custom, Reason::Start)]);
+        let mut other = Switcher::default();
+        assert_eq!(asked(&mut other, 0..60, &balanced, start), []);
+        // A failed reading decides nothing.
+        let mut s = switcher();
+        assert_eq!(asked(&mut s, 0..5, &Reading::default(), start), []);
+        assert_eq!(asked(&mut s, 5..6, &balanced, start).len(), 1);
     }
 
     /// Custom already failed there, so it is not tried again.
