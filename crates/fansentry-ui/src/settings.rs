@@ -2,6 +2,7 @@
 
 use crate::frame::uses_light_theme;
 use crate::ui::MainWindow;
+use fansentry_core::mode::Levels;
 use fansentry_core::{Language, Theme, Unit, HEAT_LIMITS};
 use slint::ComponentHandle;
 use std::cell::Cell;
@@ -22,6 +23,8 @@ pub struct Actions {
     pub save_rescue: fn(bool),
     pub save_restart: fn(bool),
     pub save_cool: fn(bool),
+    /// What Custom adds to each fan.
+    pub save_levels: fn(Levels),
     pub save_start_custom: fn(bool),
     pub save_hibernate: fn(bool),
     /// The person cleaned the fans.
@@ -39,6 +42,7 @@ pub struct Saved {
     pub restart: bool,
     /// Cool a hot CPU with G-Mode?
     pub cool: bool,
+    pub levels: Levels,
     /// Go to Custom when the laptop is turned on?
     pub start_custom: bool,
     /// Hibernate in an emergency? `None` when Windows cannot hibernate.

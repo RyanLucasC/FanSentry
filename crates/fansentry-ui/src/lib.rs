@@ -21,6 +21,7 @@ mod day;
 mod extras;
 mod frame;
 pub mod icon;
+mod lights;
 mod modes;
 mod settings;
 mod text;
@@ -68,7 +69,7 @@ pub struct Setup {
 }
 
 /// Size of the color wheel, as in `lights.slint`.
-const WHEEL: f32 = 208.0;
+const WHEEL: f32 = 144.0;
 
 /// From here on the home page says that the CPU is hot, with any limit chosen for the color.
 const HOT_C: u8 = 90;
@@ -122,6 +123,8 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         day,
         timestamp,
     }));
+    modes::connect_levels(&window, saved.levels, actions.save_levels);
+    lights::draw(&window);
     let mark_cleaned = actions.mark_cleaned;
     let choices = settings::connect(&window, &saved, startup, actions);
     let cooling = Rc::new(Cell::new(health()));
@@ -164,6 +167,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         cool: || false,
         // In a simulation there is no tray.
         keep: if simulated { || true } else { || false },
+        levels: modes::levels,
         start: || false,
         // A simulation shows the countdown, and nobody acts at the end of it.
         hibernate: if simulated { || true } else { || false },

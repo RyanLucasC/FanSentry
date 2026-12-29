@@ -74,7 +74,7 @@ The core depends on a reading interface (`trait`), not on WMI. So the same tests
    From Stage 4 on, and only after the maintainer's approval, there are three commands, in a list of their own:
    - `Thermal_Control` `0x01`: only with the Balanced code the firmware lists, or `0xAB` (G-Mode).
    - `GameShiftStatus` `0x01`: at most once in each direction (going, and back to Balanced if that fails), always right after reading the state.
-   - `Thermal_Control` `0x02`: the boost of one fan, only 0, 85 or 102 out of 255. Approved on 2026-12-28. It adds to the speed the firmware chose, according to the [Linux documentation](https://docs.kernel.org/admin-guide/laptops/alienware-wmi.html).
+   - `Thermal_Control` `0x02`: the boost of one fan, only 0 or one of 13 steps of 17, from 51 to 255. Approved on 2026-12-28 with 85 and 102; on 2026-12-29 the maintainer asked for a choice for each fan. It adds to the speed the firmware chose, according to the [Linux documentation](https://docs.kernel.org/admin-guide/laptops/alienware-wmi.html).
 
    Writing an exact fan speed and selecting profile `0x00` (the Custom of AWCC) do not exist in the code.
 2. **Validate every reading.** `0xFFFFFFFF` is an error. Impossible values show as "no reading", never as a number.
@@ -160,6 +160,8 @@ For about 6 s after each switch the firmware reports 0 RPM for both fans. The ne
 - [x] Custom mode: the firmware's Balanced with a boost of 85, or 102 while the laptop is warm (CPU at 80 °C or more, or graphics card at 68 °C or more, for 10 s), and 85 again after 30 s with the CPU at 70 °C or less and the graphics card at 65 °C or less (seen on the laptop on 2026-12-28, raised by the CPU; the graphics card limit only passes in the simulator)
 - [ ] Custom in a game and under heavy load, on the laptop. To find out: whether the firmware adds its own speed to the boost when warm
 - [ ] Start in Custom: an option, off by default. When the tray opens up to 5 minutes after the sign-in, Custom comes on at the first reading, over Balanced or G-Mode, once. Not after a crash, nor when FanSentry is opened later (passes in the simulator)
+- [ ] Speed of Custom chosen by the person, for each fan, from 51 to 255 (default 85). While warm, one step more and at least 102. A fan at 0 RPM is started with at least 85 (passes in the simulator)
+- [ ] Boosts above 102 on the laptop
 - [ ] The boost after sleep, on the laptop. While FanSentry runs in Custom, it sets the boost again if it is gone (passes in the simulator)
 - [ ] A failure shows in the window, in the tray menu and in a notification
 - [ ] No command while AWCC is open. It still matters to other users, although this laptop no longer has AWCC
@@ -230,7 +232,7 @@ Not tested:
 
 ### Stage 5: custom curve, the riskiest part
 
-The Custom mode of Stage 4 is not this: it has two fixed boosts. A full curve, chosen by the person, is still in the future.
+The Custom mode of Stage 4 is not this: it has one boost chosen by the person, and a higher one while the laptop is warm. A full curve, chosen by the person, is still in the future.
 
 - [ ] A new approval, after Stage 4 has run well for at least two weeks
 - [ ] A minimum speed the curve never goes below, calibrated on the laptop
@@ -246,6 +248,7 @@ The Custom mode of Stage 4 is not this: it has two fixed boosts. A full curve, c
 - [x] First run on the laptop, with the maintainer watching: order of the zones and colors (`cargo run -p fansentry-lights --example identify_zones -- --yes`)
 - [ ] On the laptop: flicker and conflict with AWCC
 - [x] On the laptop: which zone ids the controller uses. Confirmed on the 5515 on 2026-12-24: 0x08 to 0x0B, from left to right; 0x00 to 0x03 and 0x10 to 0x13 change nothing
+- [x] A drawing of the laptop to choose the part of the keyboard, in the simulator
 - [ ] On the laptop: the new effects, lights on battery, and usage numbers compared with Task Manager. Zones of other models need reports from owners
 - [x] Per-game rules: light, Windows power mode and compact window, in the simulator
 - [ ] Per-game rules with a real game and the real power mode (it needs the Balanced power plan)

@@ -1,6 +1,7 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
 import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Question, Mark, Degrees, Sheet } from "parts.slint";
-import { LightsPage } from "lights.slint";
+import { LightsPage, ZoneArt } from "lights.slint";
+import { FansPage } from "fans.slint";
 import { GamesPage, GameRow } from "games.slint";
 export { Lang }
 
@@ -8,7 +9,7 @@ export struct Dot { radius: float, degrees: float, size: float, lit: bool, stren
 
 export struct Range { name: string, share: float, time: string }
 
-enum Page { home, lights, games, summary, settings, about, compact }
+enum Page { home, fans, lights, games, summary, settings, about, compact }
 
 export component MainWindow inherits Window {
     in property <string> window-title: "FanSentry";
@@ -79,6 +80,10 @@ export component MainWindow inherits Window {
     // Change under way, failure or explanation about the mode.
     in property <string> mode-note;
     callback mode-clicked(int);
+    // What Custom adds to each fan, in steps of 1/15.
+    in property <int> cpu-step: 5;
+    in property <int> gpu-step: 5;
+    callback steps-chosen(int, int);
     in property <bool> rescue;
     callback rescue-clicked();
     in property <bool> restart;
@@ -132,6 +137,10 @@ export component MainWindow inherits Window {
     in property <[color]> zones;
     in property <[color]> zones-now;
     in property <string> lights-note;
+    in property <[ZoneArt]> zone-art;
+    in property <string> touchpad;
+    // Part of the drawn keyboard at a point of the drawing, or -1.
+    pure callback zone-at(float, float) -> int;
     out property <bool> lights-open: page == Page.lights;
     out property <bool> games-open: page == Page.games;
     callback lights-toggled();
@@ -510,6 +519,7 @@ export component MainWindow inherits Window {
                 spacing: 8px;
                 Button { soft: true; text: Lang.t("Summary", "Resumo", "Resumen"); reachable: root.page == Page.home; activated => { root.page = Page.summary; } }
                 Button { soft: true; text: Lang.t("Games", "Jogos", "Juegos"); reachable: root.page == Page.home; activated => { root.page = Page.games; } }
+                if root.modes-available: Button { soft: true; text: Lang.t("Fans", "Ventoinhas", "Ventiladores"); reachable: root.page == Page.home; activated => { root.page = Page.fans; } }
                 Button { soft: true; text: Lang.t("Lights", "Luzes", "Luces"); reachable: root.page == Page.home; activated => { root.page = Page.lights; } }
                 Button { soft: true; text: Lang.t("Settings", "Configurações", "Configuración"); reachable: root.page == Page.home; activated => { root.page = Page.settings; } }
                 Rectangle { horizontal-stretch: 1; }
@@ -541,7 +551,23 @@ export component MainWindow inherits Window {
         }
     }
 
+    FansPage {
+        active: root.page == Page.fans;
+        cpu-step: root.cpu-step;
+        gpu-step: root.gpu-step;
+        cpu-speed: root.cpu-speed;
+        gpu-speed: root.gpu-speed;
+        mode: root.mode;
+        note: root.mode-note;
+        back => { root.page = Page.home; }
+        chosen(c, g) => { root.steps-chosen(c, g); }
+        custom-clicked => { root.mode-clicked(1); }
+    }
+
     LightsPage {
+        art: root.zone-art;
+        touchpad: root.touchpad;
+        zone-at(x, y) => { root.zone-at(x, y) }
         active: root.page == Page.lights;
         on: root.lights-on;
         effect: root.lights-effect;

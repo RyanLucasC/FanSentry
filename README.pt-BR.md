@@ -26,10 +26,12 @@
 
 ![Janela do FanSentry com dados simulados](docs/screenshots/window-pt.png)
 
+![Página da luz do teclado: um desenho do notebook com uma cor para cada parte do teclado](docs/screenshots/lights-pt.png)
+
 - **Equilibrado, Personalizado ou G-Mode:** um clique na janela ou no menu perto do relógio. Só no Dell G15 5515. Veja [qual usar](#qual-modo-usar).
 - **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel. Depois de algumas semanas, ele também diz se o notebook está esquentando mais que antes no mesmo esforço, sinal de que pode precisar de limpeza.
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
-- **Luzes do teclado:** cores por zona, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
+- **Luzes do teclado:** cores por zona, em um desenho do notebook onde você clica na parte que quer colorir, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
 - **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
 - **Discreto:** fica perto do relógio, com janela compacta para jogos e janela maximizada com F11.
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
@@ -44,12 +46,13 @@ O notebook continua comandando as ventoinhas em todos os modos, mesmo se o FanSe
 | Modo | O que faz | Quando usar |
 |---|---|---|
 | **Equilibrado** | O perfil do próprio notebook, sem alteração. Pode parar as duas ventoinhas enquanto a placa de vídeo está fria | Você quer silêncio e não se importa que as ventoinhas parem |
-| **Personalizado** | O Equilibrado com um reforço, para as ventoinhas nunca pararem: cerca de 3.800 RPM, e cerca de 4.200 com o notebook quente | Você quer as ventoinhas sempre girando, sem o barulho do G-Mode |
+| **Personalizado** | O Equilibrado com um reforço, para as ventoinhas nunca pararem: cerca de 3.800 RPM, e cerca de 4.200 com o notebook quente. Você pode mudar a velocidade de cada ventoinha | Você quer as ventoinhas sempre girando, sem o barulho do G-Mode |
 | **G-Mode** | A refrigeração mais forte do notebook, cerca de 5.000 RPM | Jogos e uso pesado |
 
 "Quente" é o processador a 80 °C ou mais, ou a placa de vídeo a 68 °C ou mais, por 10 segundos. O reforço diminui depois de 30 segundos com o processador a 70 °C ou menos e a placa de vídeo a 65 °C ou menos.
 
-- **O que foi testado:** o reforço foi medido no G15 5515 real com a placa de vídeo entre 44 e 54 °C, e as ventoinhas não pararam. **O Personalizado ainda não foi testado em jogo nem em uso pesado.**
+- **Sua própria velocidade:** a página **Ventoinhas** tem um controle para cada uma, de 20% a 100% do reforço. O padrão é 33%, escolhido para o G15 5515 do mantenedor. A menor opção ainda mantém as ventoinhas girando, e o notebook quente sempre recebe mais: pelo menos 40%.
+- **O que foi testado:** reforços de 10% a 40%. Acima disso, só em simulação. O reforço foi medido no G15 5515 real com a placa de vídeo entre 44 e 54 °C, e as ventoinhas não pararam. **O Personalizado ainda não foi testado em jogo nem em uso pesado.**
 - **Se o FanSentry fechar,** o notebook mantém o último reforço, mas nada o aumenta quando o notebook esquenta. Para voltar ao comportamento original, escolha Equilibrado antes de fechar.
 - **Não é o perfil Personalizado do Alienware Command Center,** que o FanSentry nunca seleciona.
 

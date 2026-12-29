@@ -1,6 +1,13 @@
 Temperature and fan monitor for Dell G and Alienware laptops. On the Dell G15 5515 it can also switch between Balanced, Custom and G-Mode, when you choose to or when a fan or the heat needs it. On other models it only reads. In English, Brazilian Portuguese and Spanish.
 
-**New in 0.6.1**, on the G15 5515 only:
+**New in 0.7.0:**
+
+- **Choose the speed of Custom**, in the new Fans page: one slider for each fan, or both together, and three ready choices. On the G15 5515 only. The lowest choice still keeps the fans turning, and a warm laptop always gets more.
+- **A new page for the keyboard light:** a drawing of the laptop, lit with your colors. Click a part of the keyboard to color only that part.
+
+Speeds above 40% were only tested in simulation.
+
+**Added in 0.6.1**, on the G15 5515 only:
 
 - **Start in Custom**, a new option in Settings, below Open with Windows. Custom then comes on by itself when you turn the laptop on. It is off until you choose it.
 - **Custom starts a stopped fan:** seen on the maintainer's laptop, right after turning it on, with both fans at 0 RPM.
@@ -53,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 The executable is not digitally signed, so Windows may show "Unknown publisher". To check that the file came from this repository:
 
 ```powershell
-gh attestation verify FanSentry-0.6.1-windows-x64.zip --repo RyanLucasC/FanSentry
+gh attestation verify FanSentry-0.7.0-windows-x64.zip --repo RyanLucasC/FanSentry
 ```
 
 Tested on real hardware only on the Dell G15 5515; other models only in simulation. Limits are in the [README](https://github.com/RyanLucasC/FanSentry#install).

@@ -11,7 +11,7 @@ fn change(s: &mut Simulator, mode: Mode) -> Result<(), SwitchError> {
         .balanced
         .unwrap();
     let mut waited = Duration::ZERO;
-    let result = switch(s, balanced, mode, &mut |time| {
+    let result = switch(s, balanced, mode, BOOST, &mut |time| {
         waited += time;
         true
     });
@@ -25,6 +25,7 @@ fn state(s: &mut Simulator) -> (Option<Profile>, Option<bool>) {
     (r.profile, r.g_mode)
 }
 
+const BOOST: [u8; 2] = [85; 2];
 const BALANCED: (Option<Profile>, Option<bool>) = (Some(Profile::Balanced), Some(false));
 const G_MODE: (Option<Profile>, Option<bool>) = (Some(Profile::GMode), Some(true));
 
@@ -97,6 +98,7 @@ fn no_boost_goes_out_after_the_go_ahead_ends() {
         &mut s,
         balanced.balanced.unwrap(),
         Mode::Custom,
+        BOOST,
         &mut |_| false,
     );
     assert_eq!(result, Err(SwitchError::NotConfirmed));
@@ -154,7 +156,7 @@ fn nothing_goes_out_after_the_go_ahead_ends() {
     let mut s = Simulator::new(Scenario::Load);
     let balanced = Inventory::discover(&mut s).unwrap().balanced.unwrap();
     let mut left = 1;
-    let result = switch(&mut s, balanced, Mode::GMode, &mut |_| {
+    let result = switch(&mut s, balanced, Mode::GMode, BOOST, &mut |_| {
         left -= 1;
         left >= 0
     });
@@ -169,7 +171,7 @@ fn a_mode_nobody_touched_is_left_alone() {
     let balanced = Inventory::discover(&mut s).unwrap().balanced.unwrap();
     s.set_profile(0);
     s.failing_reads = 1;
-    let result = switch(&mut s, balanced, Mode::GMode, &mut |_| true);
+    let result = switch(&mut s, balanced, Mode::GMode, BOOST, &mut |_| true);
     assert!(result.is_err());
     assert!(s.commands.is_empty());
 }

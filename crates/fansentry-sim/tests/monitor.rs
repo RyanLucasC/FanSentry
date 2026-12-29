@@ -1,4 +1,4 @@
-use fansentry_core::mode::{Mode, SwitchError, QUIET_BOOST, WARM_BOOST};
+use fansentry_core::mode::{Levels, Mode, SwitchError, QUIET_BOOST, WARM_BOOST};
 use fansentry_core::monitor::{run, Connect, Control, Rules, Snapshot, Watchdog};
 use fansentry_core::{Profile, ReadError, Reading, State};
 use std::sync::mpsc::Receiver;
@@ -15,6 +15,7 @@ const NO_RULES: Rules = Rules {
     restart: || false,
     cool: || false,
     keep: || true,
+    levels: Levels::default,
     start: || false,
     hibernate: || false,
 };
@@ -440,7 +441,7 @@ fn leaving_g_mode_cold_ends_in_custom_with_the_fans_turning() {
 fn custom_gets_time_to_start_a_stopped_fan() {
     let (controls, snapshots, t) = start_with(stopped(Some(Fault::FansStay)), Vec::new(), RESTART);
     controls.send(Control::Switch(Mode::Custom)).unwrap();
-    wait_for(&snapshots, |r| r.reading.boost == Some(QUIET_BOOST));
+    wait_for(&snapshots, |r| r.reading.boost == Some([QUIET_BOOST; 2]));
     let began = std::time::Instant::now();
     wait_for(&snapshots, |r| r.modes.switching == Some(Mode::GMode));
     assert!(began.elapsed() >= Duration::from_secs(10));
@@ -478,10 +479,33 @@ fn custom_speeds_up_on_a_warm_laptop() {
     });
     let (controls, snapshots, t) = start_with(warm, Vec::new(), NO_RULES);
     controls.send(Control::Switch(Mode::Custom)).unwrap();
-    wait_for(&snapshots, |r| r.reading.boost == Some(QUIET_BOOST));
-    let r = wait_for(&snapshots, |r| r.reading.boost == Some(WARM_BOOST));
+    wait_for(&snapshots, |r| r.reading.boost == Some([QUIET_BOOST; 2]));
+    let r = wait_for(&snapshots, |r| r.reading.boost == Some([WARM_BOOST; 2]));
     assert_eq!((r.modes.switching, r.modes.problem), (None, None));
     assert_eq!(r.reading.cpu_rpm, Some(4_182));
+    drop(controls);
+    t.join().unwrap();
+}
+
+/// A low choice may not be enough for a fan at 0 RPM, so it only counts once the fans turn.
+#[test]
+fn a_low_choice_starts_a_stopped_fan_with_the_default() {
+    let rules = Rules {
+        levels: || Levels::from_steps([3, 4]),
+        ..RESTART
+    };
+    let cool: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::Cool))));
+    let (controls, snapshots, t) = start_with(cool, Vec::new(), rules);
+    controls.send(Control::Switch(Mode::Custom)).unwrap();
+    let r = wait_for(&snapshots, |r| r.reading.boost > Some([0; 2]));
+    assert_eq!(r.reading.boost, Some([51, 68]));
+    controls.send(Control::Switch(Mode::Balanced)).unwrap();
+    wait_for(&snapshots, |r| r.reading.cpu_rpm == Some(0));
+    let r = wait_for(&snapshots, |r| r.modes.restarted);
+    assert_eq!(r.reading.boost, Some([QUIET_BOOST; 2]));
+    let r = wait_for(&snapshots, |r| r.reading.boost != Some([QUIET_BOOST; 2]));
+    assert_eq!(r.reading.boost, Some([51, 68]));
+    assert_eq!((r.modes.switching, r.modes.problem), (None, None));
     drop(controls);
     t.join().unwrap();
 }

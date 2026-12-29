@@ -10,8 +10,65 @@ const G_MODE: u8 = 0xAB;
 /// What Custom adds to Balanced, out of 255. Measured on the G15 5515 on 2026-12-28, with the graphics
 /// card between 44 and 50 degrees: 77 gives 3,200 RPM, 85 gives 3,800 and 102 gives 4,200.
 pub const QUIET_BOOST: u8 = 85;
-/// The same, while the laptop is warm.
+/// The least while the laptop is warm.
 pub const WARM_BOOST: u8 = 102;
+/// Boosts go in steps of this size, so that the default and the warm one are steps too.
+const STEP: u8 = 17;
+/// The steps a person can choose. The lowest is a boost of 51: 2,100 RPM on the G15 5515, where no fan
+/// stopped. The highest is all of it, 255.
+pub const STEPS: std::ops::RangeInclusive<u8> = 3..=15;
+
+/// How much Custom adds to each fan: the one of the CPU and the one of the graphics card. Always
+/// steps on offer, whatever the text in the settings says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Levels([u8; 2]);
+
+impl Default for Levels {
+    fn default() -> Levels {
+        Levels([QUIET_BOOST; 2])
+    }
+}
+
+impl Levels {
+    pub fn from_steps(steps: [u8; 2]) -> Levels {
+        Levels(steps.map(|s| s.clamp(*STEPS.start(), *STEPS.end()) * STEP))
+    }
+
+    pub fn steps(self) -> [u8; 2] {
+        self.0.map(|level| level / STEP)
+    }
+
+    pub fn to_text(self) -> String {
+        let [cpu, gpu] = self.0;
+        format!("{cpu},{gpu}")
+    }
+
+    pub fn from_text(text: &str) -> Option<Levels> {
+        let (cpu, gpu) = text.split_once(',')?;
+        let levels = [cpu.parse().ok()?, gpu.parse().ok()?];
+        Levels::offers(levels).then_some(Levels(levels))
+    }
+
+    fn offers(boost: [u8; 2]) -> bool {
+        boost
+            .iter()
+            .all(|b| b % STEP == 0 && STEPS.contains(&(b / STEP)))
+    }
+
+    pub(crate) fn quiet(self) -> [u8; 2] {
+        self.0
+    }
+
+    /// While the laptop is warm: always more than the choice, unless that is already all of it.
+    pub(crate) fn warm(self) -> [u8; 2] {
+        self.0.map(|b| b.saturating_add(STEP).max(WARM_BOOST))
+    }
+
+    /// To get a stopped fan going. Only the default was seen doing it.
+    pub(crate) fn starting(self) -> [u8; 2] {
+        self.0.map(|b| b.max(QUIET_BOOST))
+    }
+}
 /// How many times the result is read, and the pause before each one.
 const CHECKS: u32 = 6;
 const PAUSE: Duration = Duration::from_millis(400);
@@ -44,7 +101,7 @@ impl Mode {
     pub fn shown_by(reading: &Reading) -> Option<Mode> {
         match (reading.profile?, reading.g_mode) {
             (crate::Profile::Balanced, Some(false) | None) => Some(match reading.boost {
-                Some(1..) => Mode::Custom,
+                Some([cpu, gpu]) if cpu > 0 && gpu > 0 => Mode::Custom,
                 _ => Mode::Balanced,
             }),
             (crate::Profile::GMode, Some(true) | None) => Some(Mode::GMode),
@@ -227,11 +284,12 @@ impl ModeStatus {
 /// Changes the mode and returns only when a new reading confirms it.
 ///
 /// Each command is sent once at most. If going to G-Mode stops halfway, it goes back to Balanced.
-/// `pause` waits, and answers whether commands may still be sent: the laptop may be going to sleep.
+/// `boost` is what Custom adds to each fan. `pause` waits, and answers whether commands may still be sent: the laptop may be going to sleep.
 pub fn switch(
     source: &mut dyn Source,
     balanced: Balanced,
     mode: Mode,
+    boost: [u8; 2],
     pause: &mut dyn FnMut(Duration) -> bool,
 ) -> Result<(), SwitchError> {
     let mut sent = false;
@@ -240,11 +298,11 @@ pub fn switch(
         // The boost only leaves after the new mode is on, or the fans could stop on the way. In G-Mode
         // it makes no difference, so a failure there is not one of the switch.
         (Mode::GMode, Ok(())) => {
-            let _ = set_boost(source, 0, pause);
+            let _ = set_boost(source, [0; 2], pause);
             Ok(())
         }
-        (Mode::Balanced, Ok(())) => set_boost(source, 0, pause),
-        (Mode::Custom, Ok(())) => set_boost(source, QUIET_BOOST, pause),
+        (Mode::Balanced, Ok(())) => set_boost(source, [0; 2], pause),
+        (Mode::Custom, Ok(())) => set_boost(source, boost, pause),
         // An interface that does not reply is left alone, and so is a mode nobody touched.
         (Mode::GMode, Err(e)) if sent && e != SwitchError::NoReply => {
             let _ = go(source, balanced, Mode::Balanced, pause, &mut sent);
@@ -254,13 +312,13 @@ pub fn switch(
     }
 }
 
-/// Sets the boost of both fans, sending only what is different, and confirms it.
+/// Sets the boost of each fan, sending only what is different, and confirms it.
 pub(crate) fn set_boost(
     source: &mut dyn Source,
-    level: u8,
+    boost: [u8; 2],
     pause: &mut dyn FnMut(Duration) -> bool,
 ) -> Result<(), SwitchError> {
-    for fan in [CPU_FAN, GPU_FAN] {
+    for (fan, level) in [CPU_FAN, GPU_FAN].into_iter().zip(boost) {
         if source.query(Query::Boost, fan)? == u32::from(level) {
             continue;
         }
@@ -367,6 +425,31 @@ mod tests {
     }
 
     #[test]
+    fn only_the_steps_on_offer_are_accepted() {
+        let default = Levels::default();
+        assert_eq!((default.quiet(), default.warm()), ([85; 2], [102; 2]));
+        assert_eq!(default.starting(), [85; 2]);
+        for cpu in STEPS {
+            for gpu in STEPS {
+                let levels = Levels::from_steps([cpu, gpu]);
+                assert_eq!(levels.steps(), [cpu, gpu]);
+                assert_eq!(Levels::from_text(&levels.to_text()), Some(levels));
+                assert!(Levels::offers(levels.warm()) && Levels::offers(levels.starting()));
+                for (quiet, warm) in levels.quiet().into_iter().zip(levels.warm()) {
+                    assert!(quiet >= 51 && warm >= WARM_BOOST);
+                    assert!(warm > quiet || quiet == 255);
+                }
+            }
+        }
+        assert_eq!(Levels::from_steps([0, 99]).quiet(), [51, 255]);
+        for text in [
+            "", "85", "0,0", "34,85", "85,86", "85,272", "85,85,85", "-1,85",
+        ] {
+            assert_eq!(Levels::from_text(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn half_a_mode_is_not_a_mode() {
         use crate::Profile::{Balanced, Custom, GMode};
         for (profile, g_mode, expected) in [
@@ -385,7 +468,7 @@ mod tests {
             assert_eq!(Mode::shown_by(&reading), expected);
             // A boost only makes a difference in Balanced.
             let boosted = Reading {
-                boost: Some(QUIET_BOOST),
+                boost: Some([QUIET_BOOST; 2]),
                 ..reading
             };
             let expected = match expected {

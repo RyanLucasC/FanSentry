@@ -451,9 +451,9 @@ fn note(on: bool, status: LightStatus) -> &'static str {
             "El teclado no aceptó el cambio. Elige No controlar y luego Encendida para reintentar.",
         ),
         LightStatus::Unknown | LightStatus::Working => tr(
-            "Alienware Command Center may change the colors back while it is open.",
-            "O Alienware Command Center pode trocar as cores de volta enquanto estiver aberto.",
-            "Alienware Command Center puede cambiar los colores de nuevo mientras esté abierto.",
+            "If Alienware Command Center is open, it may change the colors.",
+            "Se o Alienware Command Center estiver aberto, pode trocar as cores.",
+            "Si Alienware Command Center está abierto, puede cambiar los colores.",
         ),
     }
 }

@@ -1,0 +1,165 @@
+import { Lang, Theme, Motion, Label, Card, Button, Choice, Strip, Sheet } from "parts.slint";
+
+// One fan: how much Custom adds to it, and how fast it turns now.
+component FanCard inherits Card {
+    in property <string> title;
+    in property <int> step;
+    // Where it goes by itself while the laptop is warm.
+    in property <int> warm;
+    in property <string> speed;
+    in property <bool> reachable;
+    callback chosen(int);
+    // The dial fills and empties one dot after the other.
+    property <float> level: step / 15;
+    animate level { duration: Motion.slow; easing: ease-out-quint; }
+    Label { x: 24px; y: 20px; text: root.title; font-weight: 600; }
+    Rectangle {
+        y: 46px;
+        width: 208px;
+        height: 208px;
+        for i in 46: Rectangle {
+            property <angle> turn: 135deg + i * 6deg;
+            property <float> place: i / 45;
+            property <bool> lit: place <= root.level + 0.001;
+            width: lit ? 6px : 4px;
+            height: self.width;
+            border-radius: self.width / 2;
+            x: parent.width / 2 + 94px * cos(turn) - self.width / 2;
+            y: parent.height / 2 + 94px * sin(turn) - self.height / 2;
+            background: lit ? Theme.gold-mark : place <= root.warm / 15 + 0.001 ? Theme.gold-mark.with-alpha(0.4) : Theme.dot.with-alpha(0.3);
+            animate width, background { duration: Motion.control; easing: ease-out; }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 3px;
+                // As wide as the sign, so that the number stays in the middle.
+                Rectangle { width: 18px; }
+                Label { text: round(root.step * 100 / 15); font-size: 60px; font-weight: 300; }
+                VerticalLayout {
+                    padding-top: 14px;
+                    alignment: start;
+                    Label { width: 18px; text: "%"; font-size: 21px; color: Theme.muted; }
+                }
+            }
+            Label { text: root.speed; color: Theme.muted; horizontal-alignment: center; }
+        }
+    }
+    Strip {
+        x: 24px;
+        y: 256px;
+        width: parent.width - 48px;
+        label: root.title;
+        value: (root.step - 3) / 12;
+        step: 1 / 12;
+        filled: true;
+        reachable: root.reachable;
+        moved(v) => { root.chosen(3 + round(v * 12)); }
+    }
+    Label { x: 24px; y: 288px; text: Lang.t("Quieter", "Mais silencioso", "Más silencioso"); font-size: 12px; color: Theme.muted; }
+    Label { x: parent.width - self.width - 24px; y: 288px; text: Lang.t("Cooler", "Mais frio", "Más frío"); font-size: 12px; color: Theme.muted; }
+}
+
+export component FansPage inherits Sheet {
+    // In steps of 1/15, from 3 to 15.
+    in property <int> cpu-step;
+    in property <int> gpu-step;
+    in property <string> cpu-speed;
+    in property <string> gpu-speed;
+    in property <int> mode;
+    in property <string> note;
+    callback chosen(int, int);
+    callback custom-clicked();
+    // One slider moves both fans.
+    property <bool> together: true;
+    changed active => { if (root.active) { root.together = root.cpu-step == root.gpu-step; } }
+    title: Lang.t("Fans", "Ventoinhas", "Ventiladores");
+
+    // One step more, and never less than 40%. The same as `Levels::warm`.
+    pure function warm(step: int) -> int { max(6, min(15, step + 1)) }
+    pure function percent(step: int) -> int { round(step * 100 / 15) }
+    property <[int]> presets: [4, 5, 8];
+    property <int> preset: cpu-step != gpu-step ? -1 : cpu-step == presets[0] ? 0 : cpu-step == presets[1] ? 1 : cpu-step == presets[2] ? 2 : -1;
+
+    VerticalLayout {
+        x: 22px;
+        y: 88px;
+        width: parent.width - 44px;
+        spacing: 14px;
+        alignment: start;
+        HorizontalLayout {
+            height: 36px;
+            Choice {
+                cell: 112px;
+                options: [Lang.t("Quiet", "Silencioso", "Silencioso"), Lang.t("Default", "Padrão", "Estándar"), Lang.t("Strong", "Forte", "Fuerte")];
+                current: root.preset;
+                idle: root.preset < 0;
+                reachable: root.active;
+                chosen(i) => { root.chosen(root.presets[i], root.presets[i]); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Choice {
+                cell: 112px;
+                options: [Lang.t("Together", "Juntas", "Juntos"), Lang.t("Separate", "Separadas", "Separados")];
+                current: root.together ? 0 : 1;
+                reachable: root.active;
+                chosen(i) => {
+                    root.together = i == 0;
+                    // The faster of the two: joining them must not slow one down.
+                    if (root.together) { root.chosen(max(root.cpu-step, root.gpu-step), max(root.cpu-step, root.gpu-step)); }
+                }
+            }
+        }
+        HorizontalLayout {
+            height: 318px;
+            spacing: 14px;
+            FanCard {
+                width: 371px;
+                title: Lang.t("CPU", "Processador", "Procesador");
+                step: root.cpu-step;
+                warm: root.warm(root.cpu-step);
+                speed: root.cpu-speed;
+                reachable: root.active;
+                chosen(s) => { root.chosen(s, root.together ? s : root.gpu-step); }
+            }
+            FanCard {
+                width: 371px;
+                title: Lang.t("Graphics card", "Placa de vídeo", "Tarjeta gráfica");
+                step: root.gpu-step;
+                warm: root.warm(root.gpu-step);
+                speed: root.gpu-speed;
+                reachable: root.active;
+                chosen(s) => { root.chosen(root.together ? s : root.cpu-step, s); }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 20px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 4px;
+                        Label { text: root.mode == 1 ? Lang.t("Custom is on", "Personalizado ligado", "Personalizado activado") : Lang.t("Custom is off", "Personalizado desligado", "Personalizado desactivado"); font-weight: 600; }
+                        Label { text: root.note != "" ? root.note : root.mode == 1 ? Lang.t("The fans follow your choice in a few seconds.", "As ventoinhas acompanham sua escolha em alguns segundos.", "Los ventiladores siguen tu elección en unos segundos.") : Lang.t("These speeds are for Custom. Turn it on to use them.", "Estas velocidades são do Personalizado. Ligue para usar.", "Estas velocidades son de Personalizado. Actívalo para usarlas."); color: Theme.muted; overflow: elide; }
+                    }
+                    if root.mode != 1: VerticalLayout {
+                        alignment: center;
+                        Button { text: Lang.t("Turn on", "Ligar", "Activar"); reachable: root.active; activated => { root.custom-clicked(); } }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Label { text: Lang.t("Faster in the heat", "Mais rápidas no calor", "Más rápidos con el calor"); font-weight: 600; }
+                    Label {
+                        text: min(root.cpu-step, root.gpu-step) == 15 ? Lang.t("They are already at the most.", "Elas já estão no máximo.", "Ya están al máximo.") : Lang.t("With the laptop hot, they go up to ", "Com o notebook quente, sobem para ", "Con el portátil caliente, suben al ") + root.percent(root.warm(root.cpu-step)) + "%" + (root.cpu-step == root.gpu-step ? "" : Lang.t(" and ", " e ", " y al ") + root.percent(root.warm(root.gpu-step)) + "%") + Lang.t(". Then your choice comes back.", ". Depois, sua escolha volta.", ". Después vuelve tu elección.");
+                        color: Theme.muted;
+                    }
+                }
+            }
+        }
+    }
+}

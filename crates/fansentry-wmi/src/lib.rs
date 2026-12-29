@@ -3,7 +3,7 @@
 //! It only accepts the core's closed lists: [`Query`], the readings, and [`Command`], the two
 //! commands that change the mode.
 
-use fansentry_core::mode::Command;
+use fansentry_core::mode::{Command, Levels};
 use fansentry_core::{Language, Query, ReadError, Source, Theme, Unit, HEAT_LIMITS};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -441,6 +441,7 @@ const TRAY_NUMBER: PCWSTR = w!("TrayTemperature");
 const RESCUE: PCWSTR = w!("GModeIfStuck");
 const RESTART: PCWSTR = w!("RestartStoppedFan");
 const COOL: PCWSTR = w!("GModeAboveHeat");
+const CUSTOM_LEVELS: PCWSTR = w!("CustomBoost");
 const START_CUSTOM: PCWSTR = w!("StartInCustom");
 const HIBERNATE: PCWSTR = w!("HibernateInEmergency");
 const LIGHT: PCWSTR = w!("Light");
@@ -540,6 +541,18 @@ pub fn load_cool() -> bool {
 
 pub fn save_cool(on: bool) {
     save_text(COOL, if on { "on" } else { "off" });
+}
+
+/// What Custom adds to each fan. The default unless both numbers are on offer: any program of the same
+/// user can write there.
+pub fn load_levels() -> Levels {
+    read_text(HKEY_CURRENT_USER, SETTINGS, CUSTOM_LEVELS)
+        .and_then(|text| Levels::from_text(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_levels(levels: Levels) {
+    save_text(CUSTOM_LEVELS, &levels.to_text());
 }
 
 /// Go to Custom when the laptop is turned on? Off without a choice: until then the laptop starts in the

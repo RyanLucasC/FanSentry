@@ -11,6 +11,7 @@ mod text;
 mod watch;
 mod window;
 
+use fansentry_core::mode::Levels;
 use fansentry_core::monitor::{self, Connect, Control, Rules, Snapshot};
 use fansentry_core::{mark_cleaned, tr, trf, Health, Language, ReadError};
 use fansentry_games::{
@@ -22,12 +23,12 @@ use fansentry_sim::{Scenario, Simulator};
 use fansentry_ui::{LightStatus, ModeLink};
 use fansentry_wmi::{
     harden_process, health_path, history_path, load_cool, load_heat_limit, load_hibernate,
-    load_language, load_light, load_light_battery, load_light_control, load_light_status,
-    load_light_themes, load_rescue, load_restart, load_start_custom, load_theme, load_tray_number,
-    load_unit, local_timestamp, model, name_in_use, save_cool, save_heat_limit, save_hibernate,
-    save_language, save_light, save_light_battery, save_light_control, save_light_themes,
-    save_rescue, save_restart, save_start_custom, save_theme, save_tray_number, save_unit, Laptop,
-    TRAY_NAME,
+    load_language, load_levels, load_light, load_light_battery, load_light_control,
+    load_light_status, load_light_themes, load_rescue, load_restart, load_start_custom, load_theme,
+    load_tray_number, load_unit, local_timestamp, model, name_in_use, save_cool, save_heat_limit,
+    save_hibernate, save_language, save_levels, save_light, save_light_battery, save_light_control,
+    save_light_themes, save_rescue, save_restart, save_start_custom, save_theme, save_tray_number,
+    save_unit, Laptop, TRAY_NAME,
 };
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
@@ -196,6 +197,7 @@ fn main() -> ExitCode {
                 || false
             },
             keep: || true,
+            levels: Levels::default,
             start: || false,
             hibernate: || true,
         },
@@ -205,6 +207,7 @@ fn main() -> ExitCode {
             restart: load_restart,
             cool: load_cool,
             keep: || true,
+            levels: load_levels,
             // Reopened after a crash, the laptop was not just turned on.
             start: if watched {
                 || false
@@ -270,6 +273,7 @@ fn open_window(
         save_rescue: if simulated { |_| () } else { save_rescue },
         save_restart: if simulated { |_| () } else { save_restart },
         save_cool: if simulated { |_| () } else { save_cool },
+        save_levels: if simulated { |_| () } else { save_levels },
         save_start_custom: if simulated { |_| () } else { save_start_custom },
         save_hibernate: if simulated { |_| () } else { save_hibernate },
         mark_cleaned: if simulated {
@@ -289,6 +293,7 @@ fn open_window(
         rescue: load_rescue(),
         restart: load_restart(),
         cool: load_cool(),
+        levels: load_levels(),
         start_custom: load_start_custom(),
         hibernate: hibernate::is_possible().then(load_hibernate),
         compact,

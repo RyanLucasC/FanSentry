@@ -2,13 +2,14 @@
 //! it asks the tray, and goes on showing what the readings say. A simulation asks its own monitor.
 
 use crate::ui::MainWindow;
-use fansentry_core::mode::{Mode, ModeStatus, SwitchError};
+use fansentry_core::mode::{Levels, Mode, ModeStatus, SwitchError};
 use fansentry_core::monitor::Control;
 use fansentry_core::{tr, trf, Profile, Reading};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How the window reaches the tray, the only one that changes the mode.
@@ -33,6 +34,34 @@ const ANSWER: Duration = Duration::from_secs(1);
 const CATCH_UP: Duration = Duration::from_secs(6);
 /// How long the window says that the tray is out of reach.
 const SHOW_REFUSAL: Duration = Duration::from_secs(60);
+
+/// What the person chose for Custom, for the monitor of a simulation. The tray reads the settings.
+static LEVELS: Mutex<Option<Levels>> = Mutex::new(None);
+
+pub fn levels() -> Levels {
+    let chosen = LEVELS.lock().unwrap_or_else(PoisonError::into_inner);
+    chosen.unwrap_or_default()
+}
+
+pub fn connect_levels(window: &MainWindow, saved: Levels, save: fn(Levels)) {
+    fn show(window: &MainWindow, levels: Levels) {
+        *LEVELS.lock().unwrap_or_else(PoisonError::into_inner) = Some(levels);
+        let [cpu, gpu] = levels.steps();
+        window.set_cpu_step(cpu.into());
+        window.set_gpu_step(gpu.into());
+    }
+    show(window, saved);
+    let weak = window.as_weak();
+    window.on_steps_chosen(move |cpu, gpu| {
+        let steps = [cpu, gpu].map(|s| u8::try_from(s).unwrap_or_default());
+        let levels = Levels::from_steps(steps);
+        // Dragging says the same step many times.
+        if let Some(window) = weak.upgrade().filter(|_| levels != self::levels()) {
+            save(levels);
+            show(&window, levels);
+        }
+    });
+}
 
 #[derive(Default)]
 struct State {
@@ -301,7 +330,7 @@ mod tests {
     fn balanced_with_a_boost_lights_custom() {
         let start = Instant::now();
         let boosted = Reading {
-            boost: Some(85),
+            boost: Some([85; 2]),
             ..reading(Profile::Balanced, false)
         };
         let mut s = State::default();

@@ -240,7 +240,8 @@ fn line(timestamp: &str, l: &Reading, state: State) -> String {
         field(l.cpu_rpm),
         field(l.gpu_rpm),
         field(l.profile.map(|p| match l.boost {
-            Some(boost @ 1..) => format!("{} +{boost}", p.id()),
+            Some([cpu, gpu]) if cpu > 0 && cpu == gpu => format!("{} +{cpu}", p.id()),
+            Some([cpu, gpu]) if cpu > 0 && gpu > 0 => format!("{} +{cpu}/{gpu}", p.id()),
             _ => p.id(),
         })),
         l.g_mode.map_or("", |g| if g { "yes" } else { "no" }),

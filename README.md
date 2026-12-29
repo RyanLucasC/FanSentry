@@ -26,10 +26,12 @@
 
 ![FanSentry window with simulated data](docs/screenshots/window.png)
 
+![Keyboard light page: a drawing of the laptop with one color for each part of the keyboard](docs/screenshots/lights.png)
+
 - **Balanced, Custom or G-Mode:** one click in the window or in the tray menu. Only on the Dell G15 5515. See [which one to use](#which-mode-to-use).
 - **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel. After a few weeks, it also says if the laptop runs hotter than before for the same work, a sign that it may need cleaning.
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
-- **Keyboard lights:** colors by zone, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
+- **Keyboard lights:** colors by zone, on a drawing of the laptop where you click the part to color, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
 - **Games:** changes the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards.
 - **Out of the way:** lives near the clock, with a compact window for games and a maximized window with F11.
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
@@ -44,12 +46,13 @@ The laptop keeps driving the fans in every mode, even if FanSentry closes. FanSe
 | Mode | What it does | When to use it |
 |---|---|---|
 | **Balanced** | The laptop's own profile, untouched. It can stop both fans while the graphics card is cool | You want silence, and do not mind the fans stopping |
-| **Custom** | Balanced plus a boost, so the fans never stop: about 3,800 RPM, and about 4,200 while the laptop is warm | You want the fans always turning, without the noise of G-Mode |
+| **Custom** | Balanced plus a boost, so the fans never stop: about 3,800 RPM, and about 4,200 while the laptop is warm. You can change the speed of each fan | You want the fans always turning, without the noise of G-Mode |
 | **G-Mode** | The laptop's strongest cooling, about 5,000 RPM | Games and heavy work |
 
 "Warm" is the CPU at 80 °C or more, or the graphics card at 68 °C or more, for 10 seconds. The boost goes down again after 30 seconds with the CPU at 70 °C or less and the graphics card at 65 °C or less.
 
-- **What was tested:** the boost was measured on the real G15 5515 with the graphics card between 44 and 54 °C, and the fans did not stop. **Custom was not tested in a game or under heavy load yet.**
+- **Your own speed:** the **Fans** page has a slider for each fan, from 20% to 100% of the boost. The default is 33%, chosen for the G15 5515 of the maintainer. The lowest choice still keeps the fans turning, and a warm laptop always gets more: at least 40%.
+- **What was tested:** boosts of 10% to 40%. Above that, only in simulation. The boost was measured on the real G15 5515 with the graphics card between 44 and 54 °C, and the fans did not stop. **Custom was not tested in a game or under heavy load yet.**
 - **If FanSentry closes,** the laptop keeps the last boost, but nothing raises it when the laptop warms up. To go back to the original behavior, choose Balanced before you close it.
 - **It is not the Custom profile of Alienware Command Center,** which FanSentry never selects.
 

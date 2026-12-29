@@ -1,8 +1,6 @@
 //! Background reading for the tray and the window. It only delivers snapshots.
 
-use crate::mode::{
-    set_boost, switch, Mode, ModeStatus, SwitchError, G_MODE_RPM, QUIET_BOOST, WARM_BOOST,
-};
+use crate::mode::{set_boost, switch, Levels, Mode, ModeStatus, SwitchError, G_MODE_RPM};
 use crate::{
     tr, trf, Detector, Emergency, History, Inventory, Profile, ReadError, Reading, Source, State,
 };
@@ -45,11 +43,11 @@ const COOL_FOR: Duration = Duration::from_secs(30);
 /// After the person left G-Mode, only cooling down to this lets the heat turn it on again.
 const REARM_C: u8 = 80;
 /// In Custom, FanSentry itself speeds the fans up: whether the firmware does it on top of a boost was
-/// not measured. Any of these for `WARM_FOR` asks for `WARM_BOOST`.
+/// not measured. Any of these for `WARM_FOR` asks for `Levels::warm`.
 const WARM_CPU_C: u8 = 80;
 const WARM_GPU_C: u8 = 68;
 const WARM_FOR: Duration = Duration::from_secs(10);
-/// Both down to these for `CALM_FOR` bring `QUIET_BOOST` back.
+/// Both down to these for `CALM_FOR` bring the chosen boost back.
 const CALM_CPU_C: u8 = 70;
 const CALM_GPU_C: u8 = 65;
 const CALM_FOR: Duration = Duration::from_secs(30);
@@ -182,6 +180,8 @@ pub struct Rules {
     /// Keep the boost of Custom right, by itself? Only for the one program that sends commands: the
     /// window of a real laptop also reads it, and must never send anything.
     pub keep: fn() -> bool,
+    /// The boost the person chose for Custom.
+    pub levels: fn() -> Levels,
     /// Was the laptop just turned on, by a person who wants it to start in Custom?
     pub start: fn() -> bool,
     /// Hibernate if nothing else works? The monitor only counts: whoever gets the snapshot acts.
@@ -231,6 +231,11 @@ struct Switcher {
     calm_since: Option<Duration>,
     /// No change of the boost before this.
     boost_from: Duration,
+    /// The choice of the person, when last looked at, and the boost it still has to become.
+    levels: Option<Levels>,
+    target: Option<[u8; 2]>,
+    /// The last boost known to be from FanSentry.
+    known: Option<[u8; 2]>,
 }
 
 impl Switcher {
@@ -271,7 +276,9 @@ impl Switcher {
         }
         // It was already on when FanSentry opened. Another boost belongs to another program.
         self.custom |= Mode::shown_by(reading) == Some(Mode::Custom)
-            && matches!(reading.boost, Some(QUIET_BOOST | WARM_BOOST));
+            && reading
+                .boost
+                .is_some_and(|b| self.is_ours(b, (rules.levels)()));
         for (since, rpm) in self.zero_since.iter_mut().zip(reading.fans()) {
             match rpm {
                 Some(0) => {
@@ -322,7 +329,7 @@ impl Switcher {
                     let due = now.saturating_sub(self.restarted_at) >= pause;
                     if due && !(rules.conflict)() {
                         (self.restarts, self.restarted_at) = (self.restarts + 1, now);
-                        let boosted = self.custom || reading.boost.is_some_and(|boost| boost > 0);
+                        let boosted = self.custom || reading.boost.is_some_and(|b| b != [0; 2]);
                         let mode = if self.restarts == 1 && !boosted {
                             Mode::Custom
                         } else {
@@ -342,7 +349,7 @@ impl Switcher {
         let lost = self.custom
             && self.status.available
             && Mode::shown_by(reading) == Some(Mode::Balanced)
-            && reading.boost == Some(0)
+            && reading.boost.is_some()
             && now >= self.boost_from
             && (rules.keep)()
             && !(rules.conflict)();
@@ -389,14 +396,35 @@ impl Switcher {
         self.started
     }
 
+    /// Did FanSentry set it? Each fan by itself, as a change may have stopped after the first one. Any
+    /// other boost belongs to another program.
+    fn is_ours(&self, boost: [u8; 2], levels: Levels) -> bool {
+        let own = [
+            Some(levels.quiet()),
+            Some(levels.warm()),
+            Some(levels.starting()),
+        ];
+        let all = own.into_iter().chain([self.target, self.known]).flatten();
+        let all: Vec<[u8; 2]> = all.collect();
+        (0..2).all(|fan| all.iter().any(|b| b[fan] == boost[fan]))
+    }
+
     /// The boost Custom needs now, when the laptop has another one.
-    fn trim(&mut self, now: Duration, reading: &Reading, rules: Rules) -> Option<u8> {
+    fn trim(&mut self, now: Duration, reading: &Reading, rules: Rules) -> Option<[u8; 2]> {
         // A failed reading says nothing about the boost.
-        reading.profile.and(reading.boost)?;
-        let ours = matches!(reading.boost, Some(QUIET_BOOST | WARM_BOOST));
+        let boost = reading.profile.and(reading.boost)?;
+        let levels = (rules.levels)();
+        let before = self.levels.replace(levels);
+        let ours = self.is_ours(boost, levels);
         if Mode::shown_by(reading) != Some(Mode::Custom) || !ours || !self.custom {
-            (self.warm_since, self.calm_since) = (None, None);
+            (self.warm_since, self.calm_since, self.target) = (None, None, None);
             return None;
+        }
+        self.known = Some(boost);
+        if let Some(before) = before.filter(|b| *b != levels) {
+            // A new choice counts at once, without slowing a warm laptop down.
+            let quiet = self.target.unwrap_or(boost) == before.quiet();
+            self.target = Some(if quiet { levels.quiet() } else { levels.warm() });
         }
         let warm = reading.cpu_c.is_some_and(|c| c >= WARM_CPU_C)
             || reading.gpu_c.is_some_and(|c| c >= WARM_GPU_C);
@@ -410,15 +438,15 @@ impl Switcher {
             since.is_some_and(|since| now.saturating_sub(since) >= time)
         };
         // In between, the boost stays as it is, even one from before FanSentry was opened again.
-        let level = if lasts(self.warm_since, WARM_FOR) {
-            WARM_BOOST
+        if lasts(self.warm_since, WARM_FOR) {
+            self.target = Some(levels.warm());
         } else if lasts(self.calm_since, CALM_FOR) {
-            QUIET_BOOST
-        } else {
-            return None;
-        };
+            self.target = Some(levels.quiet());
+        }
+        self.target = self.target.filter(|t| *t != boost);
+        let target = self.target?;
         let due = self.status.available && now >= self.boost_from && (rules.keep)();
-        (due && reading.boost != Some(level) && !(rules.conflict)()).then_some(level)
+        (due && !(rules.conflict)()).then_some(target)
     }
 
     /// Cools a hot CPU with G-Mode, and goes back to the mode of before after that.
@@ -484,10 +512,18 @@ impl Switcher {
         pause: &mut dyn FnMut(Duration) -> bool,
     ) {
         (self.following, self.status.problem) = (None, None);
+        let levels = (rules.levels)();
+        let boost = if self.zero_since.iter().any(Option::is_some) {
+            levels.starting()
+        } else {
+            levels.quiet()
+        };
+        // What was still to be sent belongs to the mode of before.
+        (self.levels, self.target) = (Some(levels), None);
         let result = match opened {
             Some((source, inventory)) => match inventory.balanced {
                 Some(_) if (rules.conflict)() => Err(SwitchError::Conflict),
-                Some(b) => switch(source.as_mut(), b, mode, pause),
+                Some(b) => switch(source.as_mut(), b, mode, boost, pause),
                 None => Err(SwitchError::NotAvailable),
             },
             None => Err(SwitchError::NotAvailable),
@@ -515,7 +551,7 @@ impl Switcher {
         if mode == Mode::Custom
             && (result.is_ok() || (matches!(why, Reason::Person | Reason::Start) && commanded))
         {
-            self.custom = true;
+            (self.custom, self.known) = (true, Some(boost));
         } else if why == Reason::Person && mode == Mode::Balanced {
             self.custom = false;
         }
@@ -768,6 +804,7 @@ fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mode::{QUIET_BOOST, WARM_BOOST};
 
     const RULES: Rules = Rules {
         conflict: || false,
@@ -775,6 +812,7 @@ mod tests {
         restart: || true,
         cool: || false,
         keep: || true,
+        levels: Levels::default,
         start: || false,
         hibernate: || false,
     };
@@ -1006,7 +1044,7 @@ mod tests {
     fn boosted(cpu_c: u8, gpu_c: Option<u8>, boost: u8) -> Reading {
         Reading {
             gpu_c,
-            boost: Some(boost),
+            boost: Some([boost; 2]),
             ..at(cpu_c, 3_500, Profile::Balanced)
         }
     }
@@ -1023,7 +1061,9 @@ mod tests {
             .filter_map(|n| {
                 let (now, l) = (Duration::from_secs(n), boosted(cpu_c, gpu_c, *boost));
                 assert_eq!(s.observe(now, &l, State::Normal, rules), None);
-                *boost = s.trim(now, &l, rules)?;
+                let [cpu, gpu] = s.trim(now, &l, rules)?;
+                assert_eq!(cpu, gpu);
+                *boost = cpu;
                 Some((n, *boost))
             })
             .collect()
@@ -1045,6 +1085,40 @@ mod tests {
         assert_eq!(run(350..400, (70, Some(65))), [(380, QUIET_BOOST)]);
         // The graphics card counts too.
         assert_eq!(run(400..420, (60, Some(68))), [(410, WARM_BOOST)]);
+    }
+
+    /// The person moves the two fans apart, on a cool laptop and on a warm one.
+    #[test]
+    fn a_new_choice_counts_at_once_and_never_slows_a_warm_laptop_down() {
+        let new = Rules {
+            levels: || Levels::from_steps([3, 8]),
+            ..RULES
+        };
+        let at = |s: &mut Switcher, n, cpu_c, boost, rules| {
+            let l = Reading {
+                boost: Some(boost),
+                ..boosted(cpu_c, Some(60), 0)
+            };
+            s.observe(Duration::from_secs(n), &l, State::Normal, rules);
+            s.trim(Duration::from_secs(n), &l, rules)
+        };
+        let mut s = switcher();
+        assert_eq!(at(&mut s, 0, 75, [85; 2], RULES), None);
+        assert_eq!(at(&mut s, 2, 75, [85; 2], new), Some([51, 136]));
+        // It failed, and the choice goes back before it works.
+        assert_eq!(at(&mut s, 4, 75, [85; 2], new), Some([51, 136]));
+        assert_eq!(at(&mut s, 6, 75, [51, 85], RULES), Some([85; 2]));
+        assert_eq!(at(&mut s, 8, 75, [85; 2], RULES), None);
+
+        let mut s = switcher();
+        assert_eq!(at(&mut s, 0, 75, [102; 2], RULES), None);
+        assert_eq!(at(&mut s, 2, 75, [102; 2], new), Some([102, 153]));
+        assert_eq!(at(&mut s, 4, 60, [102, 153], new), None);
+        assert_eq!(at(&mut s, 34, 60, [102, 153], new), Some([51, 136]));
+        // Chosen in Balanced: nothing to send.
+        let mut s = switcher();
+        assert_eq!(at(&mut s, 0, 60, [0; 2], RULES), None);
+        assert_eq!(at(&mut s, 2, 60, [0; 2], new), None);
     }
 
     /// The window of a real laptop reads the same numbers, with no permission at all.
@@ -1089,9 +1163,14 @@ mod tests {
         );
         assert_eq!(asked(&mut s, 80..200, &lost, RULES), []);
 
-        let (mut s, mut other) = (switcher(), 200);
-        assert_eq!(levels(&mut s, 0..60, (88, Some(80)), &mut other, RULES), []);
-        assert_eq!(asked(&mut s, 60..200, &lost, RULES), []);
+        // 255 is on offer too, but nobody chose it here.
+        for other in [200, 255] {
+            let (mut s, mut boost) = (switcher(), other);
+            for heat in [(88, Some(80)), (50, Some(45))] {
+                assert_eq!(levels(&mut s, 0..60, heat, &mut boost, RULES), []);
+            }
+            assert_eq!(asked(&mut s, 60..200, &lost, RULES), []);
+        }
     }
 
     /// FanSentry opened again on a warm laptop, and a reading that failed.
