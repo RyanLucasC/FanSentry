@@ -63,6 +63,8 @@ const SHOW_PROBLEM: Duration = Duration::from_secs(60);
 pub enum Control {
     /// The person chose a mode.
     Switch(Mode),
+    /// A game started, with the mode chosen for it, or ended.
+    Game(Option<Mode>),
     /// The person does not want the laptop to hibernate.
     Stay,
     Suspend,
@@ -200,6 +202,8 @@ enum Reason {
     Lost,
     /// The laptop was just turned on.
     Start,
+    /// A game started or ended.
+    Game,
 }
 
 /// The switches of this run and what is still to be checked about them.
@@ -234,6 +238,14 @@ struct Switcher {
     /// The choice of the person, when last looked at, and the boost it still has to become.
     levels: Option<Levels>,
     target: Option<[u8; 2]>,
+    /// The mode a game still has to get, or `None` when it still has to give the old one back.
+    asked: Option<Option<Mode>>,
+    /// The mode a game got, and the one of before it.
+    game: Option<(Mode, Mode)>,
+    /// The mode a change for a game starts from.
+    from: Option<Mode>,
+    /// The mode that was on when the game asked for another one.
+    asked_over: Option<Mode>,
     /// The last boost known to be from FanSentry.
     known: Option<[u8; 2]>,
 }
@@ -309,6 +321,9 @@ impl Switcher {
         if let Some(change) = self.heat(now, reading, rules) {
             return Some(change);
         }
+        if let Some(change) = self.for_game(reading, state, rules) {
+            return Some(change);
+        }
         if self.starts_in_custom(reading, rules) {
             return Some((Mode::Custom, Reason::Start));
         }
@@ -377,6 +392,104 @@ impl Switcher {
         // A slow fan: the mode of before comes back once the CPU cools down.
         self.heat_tried = true;
         Some((Mode::GMode, Reason::Heat))
+    }
+
+    /// A game started, with the mode chosen for it, or ended.
+    fn ask(&mut self, mode: Option<Mode>) {
+        (self.asked, self.asked_over) = (Some(mode), None);
+    }
+
+    /// The mode of a game when it starts, and the one of before when it ends. What a fan or the heat
+    /// needs comes first, and so does what the person chose meanwhile.
+    fn for_game(
+        &mut self,
+        reading: &Reading,
+        state: State,
+        rules: Rules,
+    ) -> Option<(Mode, Reason)> {
+        let Some(shown) = Mode::shown_by(reading) else {
+            let other = |p| !matches!(p, Profile::Balanced | Profile::GMode);
+            let ended = self.asked == Some(None);
+            if reading.profile.is_some_and(|p| other(p) || ended) {
+                // Someone chose a mode of another program: nothing to give back later.
+                (self.asked, self.game) = (None, None);
+            }
+            return None;
+        };
+        let mode = match (self.status.cooling, self.custom) {
+            // While G-Mode cools the CPU, the mode is the one that comes back after it.
+            (true, true) => Mode::Custom,
+            (true, false) => Mode::Balanced,
+            // The boost was lost, by sleeping for example, and is about to come back.
+            (false, true) if shown == Mode::Balanced => Mode::Custom,
+            _ => shown,
+        };
+        // Turned on by FanSentry for a stopped fan: it stays until the person chooses another one.
+        let helped = self.status.rescued || self.status.restarted;
+        // Someone changed it during the game.
+        self.game = self.game.filter(|(got, _)| *got == mode && !helped);
+        let asked = self.asked?;
+        let over = *self.asked_over.get_or_insert(mode);
+        if !self.status.available || (rules.conflict)() {
+            return None;
+        }
+        if over != mode && !helped {
+            // Someone chose another one while the game waited.
+            (self.asked, self.game) = (None, None);
+            return None;
+        }
+        let wanted = match asked {
+            Some(wanted) => wanted,
+            None => self.game.map_or(mode, |(_, before)| before),
+        };
+        let less = helped && wanted != Mode::GMode;
+        let on = wanted == mode && (asked.is_none() || self.status.cooling || shown == mode);
+        if on || less {
+            // Another rule for the same game may ask for what is already on.
+            if asked.is_none() || less {
+                self.game = None;
+            }
+            self.asked = None;
+            return None;
+        }
+        if self.status.cooling && wanted != Mode::GMode {
+            // The heat still needs G-Mode: only what comes after it changes.
+            self.custom = wanted == Mode::Custom;
+            self.settle_game(mode, wanted);
+            return None;
+        }
+        let in_need = state.is_alert()
+            || self.hot_since.is_some()
+            || self.zero_since.iter().any(Option::is_some)
+            // Without a temperature or a speed, nothing says the fans may slow down.
+            || reading.cpu_c.is_none()
+            || reading.cpu_rpm.is_none();
+        if in_need && (wanted < shown || wanted < mode) {
+            // Never less air for a stopped fan or a hot CPU: it waits.
+            return None;
+        }
+        self.from = Some(mode);
+        Some((wanted, Reason::Game))
+    }
+
+    /// The game got its mode, or the one of before came back.
+    fn settle_game(&mut self, from: Mode, to: Mode) {
+        if let Some(asked) = self.asked.take() {
+            let before = self.game.map_or(from, |(_, before)| before);
+            self.game = asked.map(|_| (to, before));
+        }
+    }
+
+    /// The change for a game failed. The mode of before is kept: the laptop may be halfway there.
+    fn game_failed(&mut self, from: Mode, to: Mode, slept: bool) {
+        if slept && self.asked == Some(None) {
+            return;
+        }
+        if let Some(asked) = self.asked {
+            self.settle_game(from, to);
+            // The sleep got in the way: it is decided again after waking up.
+            self.asked = slept.then_some(asked);
+        }
     }
 
     /// Only once, and only over a mode that nobody chose in this run.
@@ -518,6 +631,12 @@ impl Switcher {
         } else {
             levels.quiet()
         };
+        let mut slept = false;
+        let pause = &mut |time| {
+            let go = pause(time);
+            slept |= !go;
+            go
+        };
         // What was still to be sent belongs to the mode of before.
         (self.levels, self.target) = (Some(levels), None);
         let result = match opened {
@@ -538,21 +657,38 @@ impl Switcher {
         if why == Reason::Heat && result.is_err() {
             (self.heat_tried, self.heat_from) = (false, now + HEAT_RETRY);
         }
-        if why == Reason::Person {
-            self.started = true;
-            // A new choice: a fan that stops again gets all the help from the start.
-            (self.restarts, self.zero_since) = (0, [None; 2]);
-        }
         let commanded = !matches!(
             result,
             Err(SwitchError::Conflict | SwitchError::NotAvailable)
         );
+        if why == Reason::Person && commanded {
+            // From now on the game has nothing to give back.
+            (self.asked, self.game) = (None, None);
+        }
+        self.asked_over = None;
+        // Another failure would only repeat at each reading.
+        if why == Reason::Game && result != Err(SwitchError::Conflict) {
+            let from = self.from.take().unwrap_or(mode);
+            if result.is_ok() {
+                self.settle_game(from, mode);
+                // The heat has to be looked at again in this mode.
+                self.heat_tried = false;
+            } else {
+                self.game_failed(from, mode, slept);
+            }
+        }
+        if matches!(why, Reason::Person | Reason::Game) {
+            self.started = true;
+            // A new choice: a fan that stops again gets all the help from the start.
+            (self.restarts, self.zero_since) = (0, [None; 2]);
+        }
         // Half of a choice of the person, stopped by a failure or by the sleep, is finished later.
         if mode == Mode::Custom
-            && (result.is_ok() || (matches!(why, Reason::Person | Reason::Start) && commanded))
+            && (result.is_ok()
+                || (matches!(why, Reason::Person | Reason::Start | Reason::Game) && commanded))
         {
             (self.custom, self.known) = (true, Some(boost));
-        } else if why == Reason::Person && mode == Mode::Balanced {
+        } else if matches!(why, Reason::Person | Reason::Game) && mode == Mode::Balanced {
             self.custom = false;
         }
         if why == Reason::Lost || (mode == Mode::Custom && result.is_err()) {
@@ -750,6 +886,14 @@ pub fn run(
                         ..switcher.status
                     }));
                     wanted = Some((mode, Reason::Person));
+                    if !quiet {
+                        break;
+                    }
+                }
+                Ok(Control::Game(mode)) => {
+                    switcher.ask(mode);
+                    // Decided for the game of before, and not sent yet.
+                    wanted = wanted.filter(|(_, why)| *why != Reason::Game);
                     if !quiet {
                         break;
                     }
@@ -1257,6 +1401,223 @@ mod tests {
         let mut s = switcher();
         assert_eq!(asked(&mut s, 0..5, &Reading::default(), start), []);
         assert_eq!(asked(&mut s, 5..6, &balanced, start).len(), 1);
+    }
+
+    /// Looks once at a reading, and does what it asks for. Returns the mode shown after that.
+    fn step(s: &mut Switcher, n: &mut u64, l: &mut Reading) -> Option<Mode> {
+        *n += 2;
+        // The profile alone says the mode here.
+        l.g_mode = None;
+        let now = Duration::from_secs(*n);
+        if let Some((mode, why)) = s.observe(now, l, State::Normal, RULES) {
+            assert_eq!(why, Reason::Game);
+            let (profile, boost) = match mode {
+                Mode::GMode => (Profile::GMode, 0),
+                Mode::Custom => (Profile::Balanced, QUIET_BOOST),
+                Mode::Balanced => (Profile::Balanced, 0),
+            };
+            (l.profile, l.boost) = (Some(profile), Some([boost; 2]));
+            let from = s.from.take().unwrap();
+            s.settle_game(from, mode);
+            s.custom = mode == Mode::Custom;
+        }
+        Mode::shown_by(l)
+    }
+
+    #[test]
+    fn a_game_gets_its_mode_and_gives_the_old_one_back() {
+        for before in Mode::ALL {
+            for wanted in Mode::ALL {
+                let (mut s, mut n) = (switcher(), 0);
+                let mut l = boosted(60, Some(50), 0);
+                match before {
+                    Mode::Balanced => {}
+                    Mode::Custom => l.boost = Some([QUIET_BOOST; 2]),
+                    Mode::GMode => l.profile = Some(Profile::GMode),
+                }
+                assert_eq!(step(&mut s, &mut n, &mut l), Some(before));
+                s.ask(Some(wanted));
+                for _ in 0..3 {
+                    assert_eq!(step(&mut s, &mut n, &mut l), Some(wanted));
+                }
+                s.ask(None);
+                for _ in 0..3 {
+                    assert_eq!(step(&mut s, &mut n, &mut l), Some(before));
+                }
+                assert!(s.asked.is_none() && s.game.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_mode_chosen_during_the_game_or_needed_by_a_fan_stays() {
+        let start = || {
+            let (mut s, mut n, mut l) = (switcher(), 0, boosted(60, Some(50), 0));
+            s.ask(Some(Mode::GMode));
+            assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+            s.asked = None;
+            (s, n, l)
+        };
+        // The G key.
+        let (mut s, mut n, mut l) = start();
+        l.profile = Some(Profile::Balanced);
+        l.boost = Some([QUIET_BOOST; 2]);
+        s.ask(None);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Custom));
+        // A stopped fan.
+        let (mut s, mut n, mut l) = start();
+        s.status.rescued = true;
+        s.ask(None);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+        assert!(s.game.is_none());
+        // It is not slowed down for a game either.
+        s.ask(Some(Mode::Balanced));
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+    }
+
+    #[test]
+    fn a_game_never_takes_air_from_a_stopped_fan_or_a_hot_cpu() {
+        for (wanted, before) in [(None, Mode::Balanced), (Some(Mode::Custom), Mode::GMode)] {
+            for hot in [true, false] {
+                let (mut s, mut n) = (switcher(), 0);
+                s.game = wanted.is_none().then_some((Mode::GMode, before));
+                s.ask(wanted);
+                let mut bad = if hot {
+                    at(95, 5_000, Profile::GMode)
+                } else {
+                    at(60, 0, Profile::GMode)
+                };
+                bad.boost = Some([0; 2]);
+                for _ in 0..5 {
+                    assert_eq!(step(&mut s, &mut n, &mut bad), Some(Mode::GMode));
+                }
+                assert!(s.asked.is_some());
+                let mut good = at(60, 5_000, Profile::GMode);
+                good.boost = Some([0; 2]);
+                let after = step(&mut s, &mut n, &mut good);
+                assert_eq!(after, Some(wanted.unwrap_or(before)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_boost_lost_during_the_game_is_still_custom() {
+        let (mut s, mut n, mut l) = (switcher(), 0, boosted(60, Some(50), 0));
+        s.ask(Some(Mode::Custom));
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Custom));
+        l.boost = Some([0; 2]);
+        s.ask(None);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Balanced));
+        assert!(!s.custom && s.game.is_none());
+        // Nothing brings Custom back afterwards.
+        s.boost_from = Duration::ZERO;
+        assert_eq!(asked(&mut s, 100..200, &l, RULES), []);
+    }
+
+    #[test]
+    fn a_mode_chosen_elsewhere_ends_the_wait_and_the_way_back() {
+        let busy = Rules {
+            conflict: || true,
+            ..RULES
+        };
+        // In Command Center, while the game waited for it.
+        let (mut s, l) = (switcher(), boosted(60, Some(50), 0));
+        s.ask(Some(Mode::Custom));
+        assert_eq!(asked(&mut s, 0..5, &l, busy), []);
+        let g = at(60, 5_000, Profile::GMode);
+        assert_eq!(asked(&mut s, 5..10, &g, busy), []);
+        assert_eq!(asked(&mut s, 10..20, &g, RULES), []);
+        assert!(s.asked.is_none());
+        // With the G key, twice.
+        let (mut s, mut n, mut l) = (switcher(), 0, boosted(60, Some(50), 0));
+        s.ask(Some(Mode::GMode));
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+        for profile in [Profile::Balanced, Profile::GMode] {
+            l.profile = Some(profile);
+            step(&mut s, &mut n, &mut l);
+        }
+        s.ask(None);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+    }
+
+    /// The boost failed, or the lid closed, with the change halfway.
+    #[test]
+    fn a_change_that_failed_does_not_forget_the_mode_of_before() {
+        for slept in [true, false] {
+            let (mut s, mut n) = (switcher(), 0);
+            let mut l = at(60, 5_000, Profile::GMode);
+            l.boost = Some([0; 2]);
+            s.ask(Some(Mode::Custom));
+            s.game_failed(Mode::GMode, Mode::Custom, slept);
+            s.custom = true;
+            l.profile = Some(Profile::Balanced);
+            if slept {
+                assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Custom));
+            }
+            s.ask(None);
+            assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+        }
+    }
+
+    #[test]
+    fn the_way_back_survives_the_sleep_but_not_another_program() {
+        let start = || {
+            let (mut s, mut n, mut l) = (switcher(), 0, boosted(60, Some(50), 0));
+            s.ask(Some(Mode::GMode));
+            assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+            s.ask(None);
+            (s, n, l)
+        };
+        let (mut s, mut n, mut l) = start();
+        s.game_failed(Mode::GMode, Mode::Balanced, true);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Balanced));
+        // The temperature or the speed is missing: the fans do not slow down yet.
+        let (mut s, mut n, mut l) = start();
+        let good = l.clone();
+        for missing in 0..2 {
+            l = good.clone();
+            if missing == 0 {
+                l.cpu_c = None;
+            } else {
+                l.cpu_rpm = None;
+            }
+            assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+        }
+        l = good;
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Balanced));
+        // Quiet, from Command Center, and later the G key.
+        let (mut s, mut n, mut l) = start();
+        l.profile = Some(Profile::Quiet);
+        assert_eq!(step(&mut s, &mut n, &mut l), None);
+        l.profile = Some(Profile::GMode);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+    }
+
+    /// G-Mode is cooling the CPU when the game ends.
+    #[test]
+    fn the_heat_comes_before_the_end_of_the_game() {
+        let (mut s, mut n, mut l) = (switcher(), 0, boosted(60, Some(50), 0));
+        s.ask(Some(Mode::Custom));
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::Custom));
+        s.status.cooling = true;
+        l = at(85, 5_000, Profile::GMode);
+        s.ask(None);
+        assert_eq!(step(&mut s, &mut n, &mut l), Some(Mode::GMode));
+        assert!(s.status.cooling && !s.custom && s.asked.is_none());
+    }
+
+    #[test]
+    fn a_game_waits_for_command_center_and_for_a_good_reading() {
+        let busy = Rules {
+            conflict: || true,
+            ..RULES
+        };
+        let (mut s, l) = (switcher(), boosted(60, Some(50), 0));
+        s.ask(Some(Mode::GMode));
+        assert_eq!(asked(&mut s, 0..10, &l, busy), []);
+        assert_eq!(asked(&mut s, 10..12, &Reading::default(), RULES), []);
+        let on = (12, Mode::GMode, Reason::Game);
+        assert_eq!(asked(&mut s, 12..13, &l, RULES), [on]);
     }
 
     /// Custom already failed there, so it is not tried again.

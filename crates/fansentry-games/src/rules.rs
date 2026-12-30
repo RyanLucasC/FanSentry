@@ -1,4 +1,5 @@
 use crate::{registry, PowerMode};
+use fansentry_core::mode::Mode;
 use windows::core::{w, PCWSTR};
 
 pub const MAX_RULES: usize = 50;
@@ -7,7 +8,7 @@ pub const MAX_SCENE: usize = 200;
 const MAX_NAME: usize = 80;
 const MAX_PROGRAM: usize = 512;
 /// Room for every rule at its longest, with the separators.
-const MAX_TEXT: usize = MAX_RULES * (MAX_NAME + MAX_PROGRAM + MAX_SCENE + 32) + 16;
+const MAX_TEXT: usize = MAX_RULES * (MAX_NAME + MAX_PROGRAM + MAX_SCENE + 48) + 16;
 const VERSION: &str = "1";
 const GAMES: PCWSTR = w!("Games");
 
@@ -23,6 +24,8 @@ pub struct GameRule {
     /// Light scene, in the format of whoever applies it. One line, at most [`MAX_SCENE`].
     /// This crate does not interpret it: parse it as untrusted text.
     pub scene: Option<String>,
+    /// `None` leaves the fans alone.
+    pub fans: Option<Mode>,
 }
 
 impl GameRule {
@@ -44,7 +47,7 @@ impl GameRule {
 
     fn to_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}{}",
             self.name,
             self.program,
             if self.compact { "compact" } else { "full" },
@@ -53,12 +56,18 @@ impl GameRule {
             self.scene
                 .as_ref()
                 .map_or(String::new(), |s| format!("={s}")),
+            // Only when chosen: versions before 0.8.0 drop a rule with one more part.
+            self.fans.map_or(String::new(), |m| format!("\t{}", m.id())),
         )
     }
 
     fn from_line(line: &str) -> Option<GameRule> {
         let parts: Vec<&str> = line.split('\t').collect();
-        let [name, program, compact, power, scene] = parts[..] else {
+        let (parts, fans) = match parts[..] {
+            [ref parts @ .., fans] if parts.len() == 5 => (parts, Some(Mode::from_id(fans)?)),
+            ref parts => (parts, None),
+        };
+        let [name, program, compact, power, scene] = *parts else {
             return None;
         };
         GameRule {
@@ -77,6 +86,7 @@ impl GameRule {
                 "" => None,
                 text => Some(text.strip_prefix('=')?.into()),
             },
+            fans,
         }
         .checked()
     }
@@ -226,6 +236,7 @@ mod tests {
             compact: true,
             power: Some(PowerMode::Performance),
             scene: Some("=wave 1".into()),
+            fans: Some(Mode::GMode),
         }
     }
 
@@ -237,6 +248,7 @@ mod tests {
             compact: false,
             power: None,
             scene: None,
+            fans: None,
             ..rule("B", r"C:\b.exe")
         }));
         assert_eq!(Rules::from_text(&rules.to_text()), rules);
@@ -299,6 +311,7 @@ mod tests {
             "Scene\tC:\\a.exe\tfull\tkeep\twave",
             "Empty\tC:\\a.exe\tfull\tkeep\t=",
             &format!("Long\tC:\\a.exe\tfull\tkeep\t={long}"),
+            "Fans\tC:\\a.exe\tfull\tkeep\t\tTurbo",
             "Disguise\u{202E}\tC:\\a.exe\tfull\tkeep\t",
             "Return\tC:\\a.exe\tfull\tkeep\t\r",
             good,

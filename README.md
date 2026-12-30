@@ -32,12 +32,12 @@
 - **Temperature and fans:** CPU and graphics card, with charts and a summary of the last 24 hours. The history is a size-limited CSV that opens in Excel. After a few weeks, it also says if the laptop runs hotter than before for the same work, a sign that it may need cleaning.
 - **Stuck fan alert:** tells you when the CPU is hot and its fan does not respond.
 - **Keyboard lights:** colors by zone, on a drawing of the laptop where you click the part to color, seven effects and up to four saved themes. **Experimental** and off by default: the zones and colors were confirmed on the Dell G15 5515, and other models were only tested in simulation.
-- **Games:** changes the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards.
+- **Games:** changes the fan mode, the keyboard light, the Windows power mode and the window when a game you chose opens, and puts them back afterwards. If you change the fan mode during the game, or FanSentry changes it for a stopped fan, that mode stays. The fan mode for games is only for the G15 5515 and was only tested in simulation.
 - **Out of the way:** lives near the clock, with a compact window for games and a maximized window with F11.
 - **PC usage:** CPU, graphics card and memory, read only while the window is open.
 - **Three languages:** English, Brazilian Portuguese and Spanish.
 
-**The mode changes only when you choose it or when the laptop needs help:** a stopped or slow fan, or a hot CPU. See [what it does in each case](#when-a-fan-stops-or-the-cpu-gets-hot). You can turn this off in Settings. Each change is checked, and a failure is shown. Switching between Balanced and G-Mode works on the real G15 5515 in both directions. On other models FanSentry only reads the fans.
+**The mode changes only when you choose it, for now or for a game, or when the laptop needs help:** a stopped or slow fan, or a hot CPU. See [what it does in each case](#when-a-fan-stops-or-the-cpu-gets-hot). You can turn this off in Settings. Each change is checked, and a failure is shown. Switching between Balanced and G-Mode works on the real G15 5515 in both directions. On other models FanSentry only reads the fans.
 
 The laptop keeps driving the fans in every mode, even if FanSentry closes. FanSentry never sets an exact fan speed: in Custom it only adds to the speed the laptop chose. It uses no network, collects no data and installs no driver.
 
@@ -104,7 +104,7 @@ On the G15 5515, FanSentry acts by itself in these cases. All of this is on by d
 | CPU above 90 °C for 10 seconds in Balanced or Custom | Turns G-Mode on, and goes back in the same way | Only in simulation |
 | A fan at 0 RPM for 45 seconds with the laptop at 75 °C or more, or the CPU at 98 °C or more for 10 seconds | Opens the window, counts 60 seconds and **hibernates the laptop**, which keeps what is open. You can cancel, and it stops by itself if the problem ends | Only in simulation |
 
-FanSentry never turns off a G-Mode you chose. If you close it while it is helping, the mode it turned on stays on. While Alienware Command Center is running, FanSentry does not change the mode.
+FanSentry only turns off a G-Mode you chose if you picked another mode for a game. It comes back after the game. If you close FanSentry while it is helping or during a game, the mode that is on stays on. While Alienware Command Center is running, FanSentry does not change the mode.
 
 **It does not replace the laptop's own heat protection.** If the alert does not go away, save your work, shut down, unplug the charger and hold the power button for 30 seconds.
 

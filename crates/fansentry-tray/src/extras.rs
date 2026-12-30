@@ -1,6 +1,7 @@
 //! Keyboard light and per-game profiles, on a thread of their own: a change of light takes
 //! seconds and must never hold the readings or the stuck fan alert.
 
+use fansentry_core::mode::Mode;
 use fansentry_core::monitor::Snapshot;
 use fansentry_games::{
     enter_power, foreground_program, is_running, leave_power, load_rules, Change, GameRule, Watcher,
@@ -39,11 +40,13 @@ pub struct Extras {
 }
 
 impl Extras {
-    /// `on_compact` says when a game wants the compact window, and when it no longer does.
+    /// `on_compact` says when a game wants the compact window, and when it no longer does. `on_fans` says
+    /// the mode a game wants, and `None` when it no longer does.
     pub fn start(
         snapshot: Arc<Mutex<Snapshot>>,
         simulated: bool,
         on_compact: impl Fn(bool) + Send + 'static,
+        on_fans: impl Fn(Option<Mode>) + Send + 'static,
     ) -> Extras {
         let (signals, received) = channel();
         let thread = thread::spawn(move || {
@@ -71,6 +74,9 @@ impl Extras {
                 if tick % GAME_TICKS == 0 {
                     if let Some(open) = games.check(began.elapsed()) {
                         on_compact(open);
+                    }
+                    for fans in games.fans.drain(..) {
+                        on_fans(fans);
                     }
                 }
                 tick = tick.wrapping_add(1);
@@ -162,6 +168,8 @@ struct Games {
     simulated: bool,
     /// A power mode is still to be put back, from now or from a run that ended badly.
     pending: bool,
+    /// Changes of the fans still to be told.
+    fans: Vec<Option<Mode>>,
 }
 
 impl Games {
@@ -170,6 +178,7 @@ impl Games {
             watcher: Watcher::default(),
             simulated,
             pending: !simulated,
+            fans: Vec::new(),
         }
     }
 
@@ -185,6 +194,9 @@ impl Games {
                 match change {
                     Change::Entered(game) => {
                         compact = Some(game.compact);
+                        if game.fans.is_some() {
+                            self.fans.push(game.fans);
+                        }
                         if let (Some(mode), false) = (game.power, self.simulated) {
                             self.pending = true;
                             enter_power(mode);
@@ -192,6 +204,7 @@ impl Games {
                     }
                     Change::Left => {
                         compact = Some(false);
+                        self.fans.push(None);
                         self.end();
                     }
                 }

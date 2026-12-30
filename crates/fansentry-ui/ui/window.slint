@@ -138,7 +138,7 @@ export component MainWindow inherits Window {
     in property <[color]> zones-now;
     in property <string> lights-note;
     in property <[ZoneArt]> zone-art;
-    in property <string> touchpad;
+    in property <image> laptop;
     // Part of the drawn keyboard at a point of the drawing, or -1.
     pure callback zone-at(float, float) -> int;
     out property <bool> lights-open: page == Page.lights;
@@ -162,6 +162,7 @@ export component MainWindow inherits Window {
     callback game-compact-clicked(int);
     callback game-power-clicked(int, int);
     callback game-light-clicked(int, int);
+    callback game-fans-clicked(int, int);
     // Started for a game: small from the first moment.
     in property <bool> start-compact;
     out property <bool> compact: page == Page.compact;
@@ -566,7 +567,7 @@ export component MainWindow inherits Window {
 
     LightsPage {
         art: root.zone-art;
-        touchpad: root.touchpad;
+        laptop: root.laptop;
         zone-at(x, y) => { root.zone-at(x, y) }
         active: root.page == Page.lights;
         on: root.lights-on;
@@ -609,6 +610,8 @@ export component MainWindow inherits Window {
         removed(i) => { root.game-removed(i); }
         compact-clicked(i) => { root.game-compact-clicked(i); }
         game-power-clicked(i, p) => { root.game-power-clicked(i, p); }
+        modes-available: root.modes-available;
+        fans-clicked(i, m) => { root.game-fans-clicked(i, m); }
         light-clicked(i, l) => { root.game-light-clicked(i, l); }
     }
 

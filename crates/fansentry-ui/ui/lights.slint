@@ -1,8 +1,8 @@
 import { Lang, Theme, Motion, Label, Card, Button, Choice, Strip, Sheet, Field, Wheel, Mark } from "parts.slint";
 
-// One part of the drawn keyboard: its keys, their letters, the lit surface under them and the light that
-// spreads around it, from the brightest layer to the faintest.
-export struct ZoneArt { keys: string, marks: string, plate: string, glow: [string] }
+// One part of the drawn keyboard: the light that leaves it and its lit letters, in white, and where they
+// start, in pixels of the screen.
+export struct ZoneArt { x: int, y: int, light: image, letters: image }
 
 struct Shortcut { tint: color, name: string }
 
@@ -47,31 +47,23 @@ component Swatch inherits Rectangle {
     touch := TouchArea { enabled: root.reachable; mouse-cursor: pointer; clicked => { root.picked(); } }
 }
 
-// One part of the drawn keyboard. First the light of all the parts, and then the keys over it.
+// One part of the drawn keyboard, over the picture of the laptop.
 component ZoneLayer inherits Rectangle {
     in property <ZoneArt> art;
     in property <color> light;
     in property <float> power;
-    in property <bool> over;
     property <float> glow: power;
     property <color> tint: light;
     animate glow { duration: Motion.medium; easing: ease-out; }
     animate tint { duration: Motion.medium; }
-    if !over: Rectangle {
-        for layer in root.art.glow: Path {
-            width: 416px; height: 150px;
-            viewbox-width: 416; viewbox-height: 150;
-            commands: layer;
-            fill: root.tint.with-alpha(root.glow * 0.055);
-        }
-        Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.art.plate; fill: #0b0c0d; }
-        Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.art.plate; fill: root.tint.with-alpha(root.glow * 0.9); }
-    }
-    if over: Rectangle {
-        Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.art.keys; fill: #17181a; }
-        Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.art.keys; fill: root.tint.with-alpha(root.glow * 0.18); }
-        Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.art.marks; fill: root.tint.mix(#55585d, root.glow); }
-    }
+    x: art.x * 1phx;
+    y: art.y * 1phx;
+    width: art.light.width * 1phx;
+    height: art.light.height * 1phx;
+    // A color with no light, black, shows nothing instead of a dark stain.
+    property <float> strength: max(root.tint.red, root.tint.green, root.tint.blue) / 255;
+    Image { width: 100%; height: 100%; source: root.art.light; colorize: root.tint; opacity: root.glow * min(1, root.strength * 1.6); }
+    Image { width: 100%; height: 100%; source: root.art.letters; colorize: root.tint.mix(#ffffff, 0.55); opacity: root.glow * min(1, root.strength * 1.6); }
 }
 
 // A saved light: a click applies it, the cross removes it.
@@ -142,7 +134,7 @@ export component LightsPage inherits Sheet {
     in property <[string]> themes;
     in property <bool> full;
     in property <[ZoneArt]> art;
-    in property <string> touchpad;
+    in property <image> laptop;
     pure callback zone-at(float, float) -> int;
     callback lit-clicked();
     callback speed-clicked(int);
@@ -232,27 +224,14 @@ export component LightsPage inherits Sheet {
                 animate width { duration: Motion.medium; easing: cubic-bezier(0.2, 0, 0, 1); }
                 Rectangle {
                 width: 452px;
-                // The lid, and what is selected on its screen.
-                Rectangle {
-                    x: 60px;
-                    y: 18px;
-                    width: 332px;
-                    height: 118px;
-                    border-top-left-radius: 11px;
-                    border-top-right-radius: 11px;
-                    border-bottom-left-radius: 3px;
-                    border-bottom-right-radius: 3px;
-                    background: Theme.control;
+                Image { x: 0; y: 0; width: self.source.width * 1phx; height: self.source.height * 1phx; source: root.laptop; }
+                for art[z] in root.art: ZoneLayer { art: art; light: root.zones-now[z]; power: root.power(z); }
+                // What is selected, on the drawn screen.
                     Rectangle {
-                        x: 1.5px;
-                        y: 1.5px;
-                        width: parent.width - 3px;
-                        height: parent.height - 3px;
-                        border-top-left-radius: 9.5px;
-                        border-top-right-radius: 9.5px;
-                        border-bottom-left-radius: 2px;
-                        border-bottom-right-radius: 2px;
-                        background: #0b0c0d;
+                        x: 46px;
+                        y: 10px;
+                        width: 360px;
+                        height: 126px;
                         if !root.on || !root.lit: Mark { opacity: 0.5; }
                         if root.on && root.lit: VerticalLayout {
                             alignment: center;
@@ -274,38 +253,18 @@ export component LightsPage inherits Sheet {
                             }
                         }
                     }
-                }
-                // The hinge.
-                Rectangle { x: 92px; y: 136px; width: 268px; height: 3px; background: #0b0c0d; }
-                // The base, seen from above and in front.
-                Rectangle {
-                    x: 18px;
-                    y: 138px;
-                    width: 416px;
-                    height: 150px;
-                    Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: "M34 0H382Q386 0 387 4L416 150H0L29 4Q30 0 34 0Z"; fill: Theme.raised; }
-                    Path { width: 416px; height: 150px; viewbox-width: 416; viewbox-height: 150; commands: root.touchpad; fill: Theme.dark ? #222427 : #dcddda; }
-                    for art[z] in root.art: ZoneLayer { art: art; over: false; light: root.zones-now[z]; power: root.power(z); }
-                    for art[z] in root.art: ZoneLayer { art: art; over: true; light: root.zones-now[z]; power: root.power(z); }
                     keys-touch := TouchArea {
-                        property <int> over: root.zone-at(self.mouse-x / 1px, self.mouse-y / 1px);
+                        // Below the screen, which has its own buttons.
+                        x: 0;
+                        y: 146px;
+                        width: parent.width;
+                        height: 134px;
+                        property <int> over: root.zone-at(self.mouse-x / 1px, (self.mouse-y + self.y) / 1px);
                         enabled: root.active && root.by-zone;
                         mouse-cursor: over >= 0 ? pointer : default;
                         // A second click on the same part goes back to all of them.
                         clicked => { if (self.over >= 0) { root.zone = root.zone == self.over ? -1 : self.over; } }
                     }
-                }
-                // The front edge, with the notch to open the lid.
-                Rectangle {
-                    x: 18px;
-                    y: 287.5px;
-                    width: 416px;
-                    height: 7px;
-                    border-bottom-left-radius: 7px;
-                    border-bottom-right-radius: 7px;
-                    background: Theme.control;
-                    Rectangle { y: 0; width: 58px; height: 3px; border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; background: Theme.raised; }
-                }
                 Label { x: 18px; y: 297px; width: parent.width - 36px; height: 32px; text: root.note; color: Theme.muted; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center; }
                 }
             }

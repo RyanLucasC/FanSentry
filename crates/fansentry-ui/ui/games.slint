@@ -1,7 +1,8 @@
 import { Lang, Theme, Motion, Label, Card, Button, Choice, Toggle, Sheet } from "parts.slint";
 
 // Power: 0 leaves it alone, then the three modes. Light: 0 leaves it alone, 1 uses the saved one.
-export struct GameRow { name: string, compact: bool, power: int, light: int }
+// Fans: 0 leaves them alone, then the modes in the order of `Mode::ALL`.
+export struct GameRow { name: string, compact: bool, power: int, light: int, fans: int }
 
 export component GamesPage inherits Sheet {
     in property <[GameRow]> games;
@@ -15,6 +16,8 @@ export component GamesPage inherits Sheet {
     callback compact-clicked(int);
     callback game-power-clicked(int, int);
     callback light-clicked(int, int);
+    callback fans-clicked(int, int);
+    in property <bool> modes-available;
     in-out property <bool> adding;
     property <[string]> modes: [Lang.t("Efficiency", "Economia", "Ahorro"), Lang.t("Balanced", "Equilibrado", "Equilibrado"), Lang.t("Performance", "Desempenho", "Rendimiento")];
     property <string> same: Lang.t("Keep", "Não mudar", "No cambiar");
@@ -81,6 +84,10 @@ export component GamesPage inherits Sheet {
                         HorizontalLayout {
                             Label { text: game.name; font-size: 16px; font-weight: 600; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
                             Button { text: Lang.t("Remove", "Remover", "Quitar"); reachable: root.active; activated => { root.removed(i); } }
+                        }
+                        if root.modes-available || game.fans > 0: HorizontalLayout {
+                            Label { text: Lang.t("Fans", "Ventoinhas", "Ventiladores"); color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; }
+                            Choice { options: [root.same, Lang.t("Balanced", "Equilibrado", "Equilibrado"), Lang.t("Custom", "Personalizado", "Personalizado"), "G-Mode"]; current: game.fans; cell: 100px; thickness: 26px; size: 13px; reachable: root.active; chosen(m) => { root.fans-clicked(i, m); } }
                         }
                         if root.power >= 0 || game.power > 0: HorizontalLayout {
                             Label { text: Lang.t("Power", "Energia", "Energía"); color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; }

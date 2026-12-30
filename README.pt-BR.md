@@ -32,12 +32,12 @@
 - **Temperatura e ventoinhas:** processador e placa de vídeo, com gráficos e resumo das últimas 24 horas. O histórico é um CSV de tamanho limitado, que abre no Excel. Depois de algumas semanas, ele também diz se o notebook está esquentando mais que antes no mesmo esforço, sinal de que pode precisar de limpeza.
 - **Aviso de ventoinha travada:** avisa quando o processador está quente e a ventoinha dele não responde.
 - **Luzes do teclado:** cores por zona, em um desenho do notebook onde você clica na parte que quer colorir, sete efeitos e até quatro temas salvos. **Experimental** e desligado de fábrica: as zonas e as cores foram confirmadas no Dell G15 5515, e os outros modelos só foram testados em simulação.
-- **Jogos:** troca a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois.
+- **Jogos:** troca o modo das ventoinhas, a luz do teclado, o modo de energia do Windows e a janela quando abre um jogo que você escolheu, e desfaz tudo depois. Se você trocar o modo das ventoinhas durante o jogo, ou o FanSentry trocar por causa de uma ventoinha parada, esse modo continua. O modo das ventoinhas por jogo é só para o G15 5515 e só foi testado em simulação.
 - **Discreto:** fica perto do relógio, com janela compacta para jogos e janela maximizada com F11.
 - **Uso do PC:** processador, placa de vídeo e memória, lidos só com a janela aberta.
 - **Três idiomas:** português, inglês e espanhol.
 
-**O modo só muda quando você escolhe ou quando o notebook precisa de ajuda:** ventoinha parada ou lenta, ou processador quente. Veja [o que ele faz em cada caso](#quando-uma-ventoinha-para-ou-o-processador-esquenta). Dá para desligar isso em Configurações. Cada troca é conferida, e uma falha aparece na tela. A troca entre Equilibrado e G-Mode funciona no G15 5515 real, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
+**O modo só muda quando você escolhe, para agora ou para um jogo, ou quando o notebook precisa de ajuda:** ventoinha parada ou lenta, ou processador quente. Veja [o que ele faz em cada caso](#quando-uma-ventoinha-para-ou-o-processador-esquenta). Dá para desligar isso em Configurações. Cada troca é conferida, e uma falha aparece na tela. A troca entre Equilibrado e G-Mode funciona no G15 5515 real, nos dois sentidos. Nos outros modelos, o FanSentry só lê as ventoinhas.
 
 O notebook continua comandando as ventoinhas em todos os modos, mesmo se o FanSentry fechar. O FanSentry nunca define uma rotação exata: no Personalizado, ele só soma um reforço à rotação que o notebook escolheu. Não usa internet, não coleta dados e não instala driver.
 
@@ -104,7 +104,7 @@ No G15 5515, o FanSentry age sozinho nestes casos. Tudo isso vem ligado de fábr
 | Processador acima de 90 °C por 10 segundos no Equilibrado ou no Personalizado | Liga o G-Mode e volta da mesma forma | Só em simulação |
 | Uma ventoinha em 0 RPM por 45 segundos com o notebook a 75 °C ou mais, ou o processador a 98 °C ou mais por 10 segundos | Abre a janela, conta 60 segundos e **hiberna o notebook**, o que guarda tudo o que está aberto. Dá para cancelar, e a contagem para sozinha se o problema passar | Só em simulação |
 
-O FanSentry nunca desliga um G-Mode que você escolheu. Se você fechá-lo enquanto ele ajuda, o modo que ele ligou continua ligado. Com o Alienware Command Center em execução, o FanSentry não troca o modo.
+O FanSentry só desliga um G-Mode que você escolheu se você definiu outro modo para um jogo. Ele volta depois do jogo. Se você fechar o FanSentry enquanto ele ajuda ou durante um jogo, o modo que estiver ligado continua ligado. Com o Alienware Command Center em execução, o FanSentry não troca o modo.
 
 **Ele não substitui a proteção de calor do notebook.** Se o aviso não sumir, salve o trabalho, desligue, tire o carregador e segure o botão de ligar por 30 segundos.
 

@@ -43,7 +43,7 @@ Segoe UI Variable, which comes with Windows 11. The name in the logo is its own 
 
 ## Shapes and motion
 
-Cards with a corner of 20, fully round buttons. No shadow, gradient or glass. One exception: the keyboard of the drawn laptop, whose light spreads as it does on a real one.
+Cards with a corner of 20, fully round buttons. No shadow, gradient or glass. One exception: the laptop of the keyboard light page, a picture with metal, glass and light that spreads as on a real one. It is dark in both themes.
 
 The home bar has the pages on the left and the window controls on the right, filled with the color of the cards and with no outline. Its drawings say their name under the mouse. Buttons inside a card keep the thin outline.
 

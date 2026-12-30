@@ -71,7 +71,8 @@ impl Watcher {
             .away_since
             .is_some_and(|since| now.saturating_sub(since) >= AWAY);
         let same = saved.is_some_and(|s| {
-            (s.compact, s.power, &s.scene) == (current.compact, current.power, &current.scene)
+            (s.compact, s.power, s.fans, &s.scene)
+                == (current.compact, current.power, current.fans, &current.scene)
         });
         if same && (in_front || (still_running && !away && !settled)) {
             // A new name changes nothing in the game.
@@ -102,6 +103,7 @@ mod tests {
             compact: true,
             power: None,
             scene: None,
+            fans: None,
         }
     }
 

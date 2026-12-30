@@ -146,9 +146,13 @@ pub fn run(
             None,
         )?;
         let id = window.0 as isize;
-        let extras = Extras::start(Arc::clone(&snapshot), simulated.is_some(), move |open| {
-            post(id, MSG_COMPACT, open.into())
-        });
+        let games = controls.clone();
+        let extras = Extras::start(
+            Arc::clone(&snapshot),
+            simulated.is_some(),
+            move |open| post(id, MSG_COMPACT, open.into()),
+            move |mode| drop(games.send(Control::Game(mode))),
+        );
         let health = simulated
             .is_none()
             .then(|| HealthWatch::start(Arc::clone(&snapshot), move || post(id, MSG_HOTTER, 0)));

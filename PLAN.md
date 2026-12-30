@@ -82,7 +82,7 @@ The core depends on a reading interface (`trait`), not on WMI. So the same tests
 4. **Errors are shown to the user.** No failure is silently ignored.
 5. **Time limit** on WMI calls, outside the UI thread.
 6. **Unknown model:** always read-only.
-7. **Only the tray sends commands.** The window asks it through a Windows message, never through the registry.
+7. **Only the tray sends commands.** The window asks it through a Windows message, never through the registry. The mode of a game is the exception: the tray reads it from the saved rules, and only accepts one of the three modes.
 8. **Every switch is read back.** If going to G-Mode stops halfway, it goes back to Balanced once. If the interface does not reply, nothing else is sent.
 9. **No command** while an AWCC process runs, while the laptop sleeps, or in the first 10 s after it wakes up.
 
@@ -251,6 +251,8 @@ The Custom mode of Stage 4 is not this: it has one boost chosen by the person, a
 - [x] A drawing of the laptop to choose the part of the keyboard, in the simulator
 - [ ] On the laptop: the new effects, lights on battery, and usage numbers compared with Task Manager. Zones of other models need reports from owners
 - [x] Per-game rules: light, Windows power mode and compact window, in the simulator
+- [x] Fan mode for each game, with the previous mode back after it, in the simulator (asked for by the maintainer on 2026-12-29)
+- [ ] Fan mode with a real game
 - [ ] Per-game rules with a real game and the real power mode (it needs the Balanced power plan)
 - [x] Temperatures over the game: compact window that does not take the focus. It may not appear over exclusive full screen
 - [ ] G key

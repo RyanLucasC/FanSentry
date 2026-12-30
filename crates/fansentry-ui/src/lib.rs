@@ -21,6 +21,7 @@ mod day;
 mod extras;
 mod frame;
 pub mod icon;
+mod laptop;
 mod lights;
 mod modes;
 mod settings;
@@ -124,7 +125,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
         timestamp,
     }));
     modes::connect_levels(&window, saved.levels, actions.save_levels);
-    lights::draw(&window);
+    lights::connect(&window);
     let mark_cleaned = actions.mark_cleaned;
     let choices = settings::connect(&window, &saved, startup, actions);
     let cooling = Rc::new(Cell::new(health()));
@@ -196,6 +197,7 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
     let mut shown = Snapshot::initial();
     let last = Rc::clone(&pages);
     let mut styled = None;
+    let drawn = Cell::new(0.0);
     let mut heat = HeatWarning::default();
     let (mut warm, mut is_warm) = (HeatWarning::default(), false);
     let began = Instant::now();
@@ -234,6 +236,10 @@ pub fn open(setup: Setup) -> Result<(), PlatformError> {
                     (WHEEL * window.window().scale_factor()).round() as u32,
                 ));
                 styled = Some(look);
+            }
+            // Only for who opens that page.
+            if window.get_lights_open() {
+                lights::draw(&window, &drawn);
             }
             // Drawing and measuring stop while nobody can see them. The compact window is on top.
             let on_screen = !window.window().is_minimized()

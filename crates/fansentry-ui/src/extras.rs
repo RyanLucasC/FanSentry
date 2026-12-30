@@ -2,6 +2,7 @@
 
 use crate::settings::position;
 use crate::ui::{GameRow, MainWindow};
+use fansentry_core::mode::Mode;
 use fansentry_core::tr;
 use fansentry_games::{GameRule, PowerMode, Rules, RunningApp};
 use fansentry_lights::{
@@ -260,6 +261,7 @@ fn connect_games(window: &MainWindow, link: &Link) {
                     compact: false,
                     power: None,
                     scene: None,
+                    fans: None,
                 });
             });
         });
@@ -288,6 +290,12 @@ fn connect_games(window: &MainWindow, link: &Link) {
         let mode = (power as usize).checked_sub(1);
         let mode = mode.and_then(|m| PowerMode::ALL.get(m).copied());
         l.with(|p, _| p.edit_game(i, |game| game.power = mode));
+    });
+    let l = link.clone();
+    window.on_game_fans_clicked(move |i, fans| {
+        let mode = (fans as usize).checked_sub(1);
+        let mode = mode.and_then(|m| Mode::ALL.get(m).copied());
+        l.with(|p, _| p.edit_game(i, |game| game.fans = mode));
     });
     let l = link.clone();
     window.on_game_light_clicked(move |i, light| {
@@ -429,6 +437,7 @@ fn rows(rules: &Rules) -> Vec<GameRow> {
             compact: game.compact,
             power: game.power.map_or(0, |m| 1 + position(&PowerMode::ALL, &m)),
             light: game.scene.is_some().into(),
+            fans: game.fans.map_or(0, |m| 1 + position(&Mode::ALL, &m)),
         })
         .collect()
 }

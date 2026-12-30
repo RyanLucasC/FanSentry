@@ -76,7 +76,8 @@ const PAUSE: Duration = Duration::from_millis(400);
 pub const G_MODE_RPM: u16 = 4_000;
 
 /// Modes the person can choose. The firmware goes on driving the fans in all of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// In order of how much air they move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub enum Mode {
     Balanced,
     /// The Balanced profile with a boost, so that the fans never stop. Plain Balanced stops both fans of
@@ -94,6 +95,19 @@ impl Mode {
             Mode::Custom => tr("Custom", "Personalizado", "Personalizado"),
             Mode::GMode => "G-Mode",
         }
+    }
+
+    /// For the settings. The same in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Mode::Balanced => "balanced",
+            Mode::Custom => "custom",
+            Mode::GMode => "g-mode",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Mode> {
+        Mode::ALL.into_iter().find(|m| m.id() == id)
     }
 
     /// The mode a reading shows. Profile and Game Shift must agree: the G key may change only one

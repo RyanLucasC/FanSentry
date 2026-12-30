@@ -471,6 +471,33 @@ fn a_laptop_just_turned_on_goes_to_custom_at_the_first_reading() {
 }
 
 #[test]
+fn a_game_changes_the_fans_only_while_it_runs() {
+    let cool: Connect = Box::new(|| Ok(Box::new(Simulator::new(Scenario::Cool))));
+    let (controls, snapshots, t) = start_with(cool, Vec::new(), RESTART);
+    controls.send(Control::Switch(Mode::Custom)).unwrap();
+    let shows = |mode| {
+        wait_for(&snapshots, |r| {
+            r.modes.switching.is_none() && Mode::shown_by(&r.reading) == Some(mode)
+        })
+    };
+    shows(Mode::Custom);
+    controls.send(Control::Game(Some(Mode::GMode))).unwrap();
+    assert_eq!(shows(Mode::GMode).modes.problem, None);
+    controls.send(Control::Game(None)).unwrap();
+    assert_eq!(shows(Mode::Custom).reading.boost, Some([QUIET_BOOST; 2]));
+    // Straight from one game to another, as the tray says it, and then out.
+    controls.send(Control::Game(Some(Mode::Balanced))).unwrap();
+    shows(Mode::Balanced);
+    controls.send(Control::Game(None)).unwrap();
+    controls.send(Control::Game(Some(Mode::GMode))).unwrap();
+    shows(Mode::GMode);
+    controls.send(Control::Game(None)).unwrap();
+    shows(Mode::Custom);
+    drop(controls);
+    t.join().unwrap();
+}
+
+#[test]
 fn custom_speeds_up_on_a_warm_laptop() {
     let warm: Connect = Box::new(|| {
         let mut s = Simulator::new(Scenario::Cool);
